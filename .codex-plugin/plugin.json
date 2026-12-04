@@ -1,0 +1,32 @@
+{
+  "name": "state-art",
+  "version": "0.1.0",
+  "description": "Hierarchical, SHA-256 hash-tracked flowcharts and statecharts for any codebase or document, with an interactive multi-pane viewer, scenario walkthroughs, and TLA+/TLC and Lean 4 verification.",
+  "author": {
+    "name": "Omar Ibrahim Sabek",
+    "url": "https://github.com/Lets7512"
+  },
+  "homepage": "https://github.com/Lets7512/state-art",
+  "repository": "https://github.com/Lets7512/state-art",
+  "license": "GPL-3.0-or-later",
+  "keywords": ["statechart", "flowchart", "architecture", "verification"],
+  "skills": "./skills/",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "state-art",
+    "shortDescription": "See how code actually flows",
+    "longDescription": "Reads a codebase or document and draws hierarchical flowcharts and statecharts with source anchors, then keeps them in sync as the code changes. Step through scenarios, compare panes side by side, and verify the model with TLA+/TLC and Lean 4.",
+    "developerName": "Omar Ibrahim Sabek",
+    "category": "Developer Tools",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://github.com/Lets7512/state-art",
+    "privacyPolicyURL": "https://github.com/Lets7512/state-art/blob/main/docs/privacy.md",
+    "defaultPrompt": [
+      "Map this codebase as flowcharts and statecharts",
+      "Update the charts with what just changed",
+      "Verify this statechart with TLA+ and Lean"
+    ],
+    "brandColor": "#f86b1d",
+    "screenshots": []
+  }
+}

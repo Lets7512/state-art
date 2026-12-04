@@ -1,0 +1,1165 @@
+{
+  "rootChartId": "checkout-system",
+  "charts": [
+    {
+      "id": "checkout-system",
+      "title": "Checkout: Pricing, Inventory & Payment",
+      "kind": "system",
+      "scope": "module",
+      "direction": "LR",
+      "summary": "End-to-end checkout pipeline in checkout.py: cart pricing with stacked promotions, tax, inventory reservation, payment authorization with a fraud gate, and order capture.",
+      "compactSummary": "Cart -> Promotions -> Tax -> Reserve -> Authorize -> Capture",
+      "groups": [
+        {
+          "id": "grp-price",
+          "label": "1. Price the cart",
+          "tone": "accent"
+        },
+        {
+          "id": "grp-fulfil",
+          "label": "2. Reserve & authorize",
+          "tone": "intent"
+        },
+        {
+          "id": "grp-settle",
+          "label": "3. Capture or cancel",
+          "tone": "good"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "cart-entry",
+          "label": "Cart received",
+          "kind": "entry",
+          "group": "grp-price",
+          "tone": "accent",
+          "compactSummary": "CartLine[] with SKU, qty, unit price",
+          "summary": "The shopper's cart arrives as typed line items; every later stage works on integer cents so money never drifts through floats.",
+          "inputs": [
+            "lines: list[CartLine]",
+            "coupons: list[Coupon]"
+          ],
+          "outputs": [
+            "Checkout"
+          ],
+          "example": "3 lines, 2 coupons, $184.00 subtotal",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 40,
+              "endLine": 51
+            }
+          ]
+        },
+        {
+          "id": "pricing",
+          "label": "subtotal() + apply_promotions()",
+          "kind": "subflow",
+          "group": "grp-price",
+          "tone": "accent",
+          "compactSummary": "Stack stackable coupons, best exclusive wins",
+          "summary": "Sums the cart, applies every eligible stackable coupon, compares the best non-stackable coupon, adds a 5% gold-tier bonus, then caps the discount at the subtotal.",
+          "inputs": [
+            "Checkout",
+            "Coupon[]"
+          ],
+          "outputs": [
+            "discount_cents"
+          ],
+          "invariants": [
+            "discount_cents <= subtotal_cents"
+          ],
+          "example": "30% + $10 stack vs $25 exclusive -> $65 off",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 53,
+              "endLine": 76
+            }
+          ],
+          "childChartId": "pricing-flow"
+        },
+        {
+          "id": "tax",
+          "label": "compute_tax()",
+          "kind": "step",
+          "group": "grp-price",
+          "tone": "default",
+          "compactSummary": "Tax taxable amount at basis points",
+          "summary": "Applies the jurisdiction's rate in basis points to the discounted subtotal, or zero for tax-exempt orders, then computes the order total.",
+          "inputs": [
+            "rate_bps: int",
+            "tax_exempt: bool"
+          ],
+          "outputs": [
+            "tax_cents",
+            "total_cents"
+          ],
+          "example": "8.25% on $119.00 -> $9.82 tax",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 78,
+              "endLine": 82
+            }
+          ]
+        },
+        {
+          "id": "reserve",
+          "label": "reserve_inventory()",
+          "kind": "step",
+          "group": "grp-fulfil",
+          "tone": "intent",
+          "compactSummary": "All-or-nothing stock reservation",
+          "summary": "Walks every line and cancels the order if any SKU is short; otherwise the order moves to RESERVED. Reservation is all-or-nothing so a partial cart never ships.",
+          "inputs": [
+            "available: dict[sku, int]"
+          ],
+          "outputs": [
+            "OrderState"
+          ],
+          "invariants": [
+            "Either every line is reserved or the order is CANCELLED"
+          ],
+          "example": "SKU-A needs 2, stock 2 -> RESERVED",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 84,
+              "endLine": 90
+            }
+          ]
+        },
+        {
+          "id": "authorize",
+          "label": "authorize_payment()",
+          "kind": "subflow",
+          "group": "grp-fulfil",
+          "tone": "warn",
+          "compactSummary": "Gateway result + fraud gate",
+          "summary": "Requests authorization from the gateway, then routes high-risk approvals to manual REVIEW while low-risk approvals become AUTHORIZED; declines cancel the order.",
+          "inputs": [
+            "approved: bool",
+            "risk_score: float"
+          ],
+          "outputs": [
+            "OrderState"
+          ],
+          "example": "approved, risk 0.81 >= 0.72 -> REVIEW",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 92,
+              "endLine": 101
+            }
+          ],
+          "childChartId": "payment-flow"
+        },
+        {
+          "id": "order-fsm",
+          "label": "OrderState lifecycle",
+          "kind": "state",
+          "group": "grp-settle",
+          "tone": "good",
+          "compactSummary": "8 states from CART to REFUNDED",
+          "summary": "Single source of truth for order progress; terminal CANCELLED and REFUNDED never re-enter an active state.",
+          "invariants": [
+            "CAPTURED can only move to REFUNDED"
+          ],
+          "example": "CART -> PRICED -> RESERVED -> AUTHORIZED -> CAPTURED",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 13,
+              "endLine": 21
+            }
+          ],
+          "childChartId": "order-fsm"
+        },
+        {
+          "id": "capture",
+          "label": "capture_or_cancel()",
+          "kind": "exit",
+          "group": "grp-settle",
+          "tone": "good",
+          "compactSummary": "Capture authorized funds or void",
+          "summary": "Cancels on request before capture, otherwise captures the authorized amount and closes the order.",
+          "inputs": [
+            "cancel_requested: bool"
+          ],
+          "outputs": [
+            "OrderState"
+          ],
+          "example": "authorized + no cancel -> CAPTURED",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 103,
+              "endLine": 109
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "se1",
+          "from": "cart-entry",
+          "to": "pricing",
+          "label": "price",
+          "tone": "accent"
+        },
+        {
+          "id": "se2",
+          "from": "pricing",
+          "to": "tax",
+          "label": "discounted",
+          "guard": "discount <= subtotal",
+          "tone": "good"
+        },
+        {
+          "id": "se3",
+          "from": "tax",
+          "to": "reserve",
+          "label": "total computed",
+          "tone": "intent"
+        },
+        {
+          "id": "se4",
+          "from": "reserve",
+          "to": "authorize",
+          "label": "reserved",
+          "guard": "all lines in stock",
+          "tone": "good"
+        },
+        {
+          "id": "se5",
+          "from": "authorize",
+          "to": "order-fsm",
+          "label": "AUTHORIZED | REVIEW",
+          "tone": "warn"
+        },
+        {
+          "id": "se6",
+          "from": "order-fsm",
+          "to": "capture",
+          "label": "settle",
+          "tone": "good"
+        }
+      ]
+    },
+    {
+      "id": "pricing-flow",
+      "title": "Pricing: Promotions, Loyalty & Tax",
+      "kind": "flowchart",
+      "scope": "function",
+      "direction": "TB",
+      "parentChartId": "checkout-system",
+      "parentNodeId": "pricing",
+      "compactSummary": "Subtotal -> stack/exclusive coupons -> loyalty -> cap -> tax",
+      "groups": [
+        {
+          "id": "grp-discount",
+          "label": "Discount stacking",
+          "tone": "accent"
+        },
+        {
+          "id": "grp-tax",
+          "label": "Cap & tax",
+          "tone": "good"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "p-start",
+          "label": "subtotal()",
+          "kind": "entry",
+          "group": "grp-discount",
+          "tone": "accent",
+          "compactSummary": "Sum qty * unit_cents",
+          "summary": "Adds every line's qty times unit price in integer cents.",
+          "example": "subtotal $184.00",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 53,
+              "endLine": 55
+            }
+          ]
+        },
+        {
+          "id": "p-promos",
+          "label": "apply_promotions()",
+          "kind": "step",
+          "group": "grp-discount",
+          "tone": "accent",
+          "compactSummary": "Split stackable vs exclusive coupons",
+          "summary": "Filters coupons by eligibility (min subtotal, stackable flag) into two buckets.",
+          "example": "2 stackable, 1 exclusive eligible",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 57,
+              "endLine": 62
+            }
+          ]
+        },
+        {
+          "id": "p-exclusive",
+          "label": "Exclusive coupons?",
+          "kind": "decision",
+          "group": "grp-discount",
+          "tone": "warn",
+          "compactSummary": "Is a non-stackable coupon eligible?",
+          "summary": "If an exclusive coupon qualifies, its best value competes with the stacked total; otherwise only the stackable sum applies.",
+          "inputs": [
+            "stackable[]",
+            "exclusive[]"
+          ],
+          "example": "$25 exclusive vs $30 stacked",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 68,
+              "endLine": 72
+            }
+          ]
+        },
+        {
+          "id": "p-stack-only",
+          "label": "Keep stacked total",
+          "kind": "step",
+          "group": "grp-discount",
+          "tone": "default",
+          "compactSummary": "No exclusive coupon eligible",
+          "summary": "Uses the sum of stackable coupon discounts unchanged.",
+          "example": "$30 from two stackable codes",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 72,
+              "endLine": 72
+            }
+          ]
+        },
+        {
+          "id": "p-best-excl",
+          "label": "Take best of stacked + exclusive",
+          "kind": "step",
+          "group": "grp-discount",
+          "tone": "intent",
+          "compactSummary": "max(stacked + best exclusive)",
+          "summary": "Compares the stacked total plus the best exclusive coupon against the exclusive alone and keeps the larger discount.",
+          "example": "$30 stack + $25 exclusive = $55",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 68,
+              "endLine": 72
+            }
+          ]
+        },
+        {
+          "id": "p-loyalty",
+          "label": "Loyalty tier gold?",
+          "kind": "decision",
+          "group": "grp-discount",
+          "tone": "warn",
+          "compactSummary": "Adds a 5% member bonus",
+          "summary": "Gold members receive an extra 5% off the subtotal on top of coupon discounts.",
+          "example": "gold -> +5% of subtotal",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 73,
+              "endLine": 74
+            }
+          ]
+        },
+        {
+          "id": "p-loyalty-add",
+          "label": "Add 5% loyalty bonus",
+          "kind": "step",
+          "group": "grp-discount",
+          "tone": "good",
+          "compactSummary": "discount += subtotal * 5 // 100",
+          "summary": "Applies the integer-only loyalty bonus.",
+          "example": "5% of $184 = $9.20",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 73,
+              "endLine": 74
+            }
+          ]
+        },
+        {
+          "id": "p-cap",
+          "label": "Cap discount at subtotal",
+          "kind": "step",
+          "group": "grp-tax",
+          "tone": "good",
+          "compactSummary": "min(discount, subtotal)",
+          "summary": "Never discounts below zero; the cart can be free but never negative.",
+          "invariants": [
+            "discount_cents <= subtotal_cents"
+          ],
+          "example": "$65 off $184 -> $119 taxable",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 75,
+              "endLine": 76
+            }
+          ]
+        },
+        {
+          "id": "p-tax-exempt",
+          "label": "Tax exempt?",
+          "kind": "decision",
+          "group": "grp-tax",
+          "tone": "warn",
+          "compactSummary": "Exempt orders pay zero tax",
+          "summary": "Tax-exempt customers skip the rate calculation entirely.",
+          "example": "resale certificate -> 0 tax",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 78,
+              "endLine": 82
+            }
+          ]
+        },
+        {
+          "id": "p-tax",
+          "label": "tax = taxable * rate_bps // 10000",
+          "kind": "io",
+          "group": "grp-tax",
+          "tone": "default",
+          "compactSummary": "Integer basis-point tax",
+          "summary": "Computes tax from basis points without floating point.",
+          "example": "11900 * 825 // 10000 = $9.82",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 78,
+              "endLine": 80
+            }
+          ]
+        },
+        {
+          "id": "p-no-tax",
+          "label": "tax = 0",
+          "kind": "step",
+          "group": "grp-tax",
+          "tone": "good",
+          "compactSummary": "Exempt path",
+          "summary": "Zeroes tax for exempt orders.",
+          "example": "$0.00 tax",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 80,
+              "endLine": 80
+            }
+          ]
+        },
+        {
+          "id": "p-total",
+          "label": "total = taxable + tax",
+          "kind": "exit",
+          "group": "grp-tax",
+          "tone": "good",
+          "compactSummary": "Order total in cents",
+          "summary": "Final amount handed to the payment stage.",
+          "example": "$119.00 + $9.82 = $128.82",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 81,
+              "endLine": 82
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "pf1",
+          "from": "p-start",
+          "to": "p-promos",
+          "label": "base",
+          "tone": "accent"
+        },
+        {
+          "id": "pf2",
+          "from": "p-promos",
+          "to": "p-exclusive",
+          "label": "evaluate",
+          "tone": "warn"
+        },
+        {
+          "id": "pf3",
+          "from": "p-exclusive",
+          "to": "p-stack-only",
+          "label": "No: stacked only",
+          "tone": "default",
+          "notes": "No non-stackable coupon cleared the minimum"
+        },
+        {
+          "id": "pf4",
+          "from": "p-exclusive",
+          "to": "p-best-excl",
+          "label": "Yes: compare best",
+          "tone": "good",
+          "notes": "Best exclusive is compared with the stacked sum"
+        },
+        {
+          "id": "pf5",
+          "from": "p-stack-only",
+          "to": "p-loyalty",
+          "label": "discount",
+          "tone": "default"
+        },
+        {
+          "id": "pf6",
+          "from": "p-best-excl",
+          "to": "p-loyalty",
+          "label": "discount",
+          "tone": "intent"
+        },
+        {
+          "id": "pf7",
+          "from": "p-loyalty",
+          "to": "p-loyalty-add",
+          "label": "Yes: gold tier",
+          "tone": "good",
+          "notes": "Gold adds a 5% bonus on the subtotal"
+        },
+        {
+          "id": "pf8",
+          "from": "p-loyalty",
+          "to": "p-cap",
+          "label": "No: skip bonus",
+          "tone": "default"
+        },
+        {
+          "id": "pf9",
+          "from": "p-loyalty-add",
+          "to": "p-cap",
+          "label": "+5%",
+          "tone": "good"
+        },
+        {
+          "id": "pf10",
+          "from": "p-cap",
+          "to": "p-tax-exempt",
+          "label": "taxable",
+          "tone": "accent"
+        },
+        {
+          "id": "pf11",
+          "from": "p-tax-exempt",
+          "to": "p-tax",
+          "label": "No: charge tax",
+          "tone": "default",
+          "notes": "Rate is applied in basis points on the discounted subtotal"
+        },
+        {
+          "id": "pf12",
+          "from": "p-tax-exempt",
+          "to": "p-no-tax",
+          "label": "Yes: exempt",
+          "tone": "good"
+        },
+        {
+          "id": "pf13",
+          "from": "p-tax",
+          "to": "p-total",
+          "label": "tax added",
+          "tone": "default"
+        },
+        {
+          "id": "pf14",
+          "from": "p-no-tax",
+          "to": "p-total",
+          "label": "no tax",
+          "tone": "good"
+        }
+      ]
+    },
+    {
+      "id": "payment-flow",
+      "title": "Payment: Gateway + Fraud Gate",
+      "kind": "flowchart",
+      "scope": "function",
+      "direction": "TB",
+      "parentChartId": "checkout-system",
+      "parentNodeId": "authorize",
+      "compactSummary": "Submit -> approved? -> risk >= 0.72? -> AUTHORIZED/REVIEW",
+      "nodes": [
+        {
+          "id": "pay-start",
+          "label": "authorize_payment()",
+          "kind": "entry",
+          "tone": "accent",
+          "compactSummary": "Submit total to the gateway",
+          "summary": "Sends the order total to the payment gateway and records the returned risk score.",
+          "example": "$128.82, risk 0.81",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 92,
+              "endLine": 93
+            }
+          ]
+        },
+        {
+          "id": "pay-approved",
+          "label": "Gateway approved?",
+          "kind": "decision",
+          "tone": "warn",
+          "compactSummary": "Declines cancel immediately",
+          "summary": "A decline cancels the order; an approval continues to the fraud gate.",
+          "example": "approved = True",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 94,
+              "endLine": 96
+            }
+          ]
+        },
+        {
+          "id": "pay-risk",
+          "label": "risk_score >= 0.72?",
+          "kind": "decision",
+          "tone": "warn",
+          "compactSummary": "High risk routes to REVIEW",
+          "summary": "Approvals above the risk threshold are held for a human analyst instead of being captured automatically.",
+          "example": "0.81 >= 0.72 -> REVIEW",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 97,
+              "endLine": 99
+            }
+          ]
+        },
+        {
+          "id": "pay-auth",
+          "label": "AUTHORIZED",
+          "kind": "state",
+          "tone": "good",
+          "compactSummary": "Funds held, ready to capture",
+          "summary": "Low-risk approvals move straight to AUTHORIZED.",
+          "example": "risk 0.41 -> AUTHORIZED",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 100,
+              "endLine": 101
+            }
+          ]
+        },
+        {
+          "id": "pay-review",
+          "label": "REVIEW",
+          "kind": "state",
+          "tone": "warn",
+          "compactSummary": "Analyst approves or rejects",
+          "summary": "Manual review resolves either back to AUTHORIZED or to CANCELLED.",
+          "example": "analyst approves -> AUTHORIZED",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 98,
+              "endLine": 99
+            }
+          ]
+        },
+        {
+          "id": "pay-cancel",
+          "label": "CANCELLED",
+          "kind": "error",
+          "tone": "bad",
+          "compactSummary": "Declined or rejected",
+          "summary": "Terminal failure state.",
+          "example": "declined -> CANCELLED",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 95,
+              "endLine": 96
+            }
+          ]
+        },
+        {
+          "id": "pay-capture",
+          "label": "CAPTURED",
+          "kind": "exit",
+          "tone": "good",
+          "compactSummary": "Settlement complete",
+          "summary": "Authorized funds are captured and the order closes.",
+          "example": "captured $128.82",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 107,
+              "endLine": 109
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "pa1",
+          "from": "pay-start",
+          "to": "pay-approved",
+          "label": "submit",
+          "tone": "accent"
+        },
+        {
+          "id": "pa2",
+          "from": "pay-approved",
+          "to": "pay-cancel",
+          "label": "No: declined",
+          "tone": "bad"
+        },
+        {
+          "id": "pa3",
+          "from": "pay-approved",
+          "to": "pay-risk",
+          "label": "Yes: approved",
+          "tone": "good"
+        },
+        {
+          "id": "pa4",
+          "from": "pay-risk",
+          "to": "pay-review",
+          "label": "Yes: high risk",
+          "tone": "warn",
+          "notes": "Manual analyst queue; no auto-capture"
+        },
+        {
+          "id": "pa5",
+          "from": "pay-risk",
+          "to": "pay-auth",
+          "label": "No: low risk",
+          "tone": "good"
+        },
+        {
+          "id": "pa6",
+          "from": "pay-auth",
+          "to": "pay-capture",
+          "label": "capture",
+          "tone": "good"
+        },
+        {
+          "id": "pa7",
+          "from": "pay-review",
+          "to": "pay-auth",
+          "label": "Yes: analyst approves",
+          "tone": "good"
+        },
+        {
+          "id": "pa8",
+          "from": "pay-review",
+          "to": "pay-cancel",
+          "label": "No: analyst rejects",
+          "tone": "bad"
+        }
+      ]
+    },
+    {
+      "id": "order-fsm",
+      "title": "OrderState Statechart",
+      "kind": "statechart",
+      "scope": "module",
+      "direction": "LR",
+      "parentChartId": "checkout-system",
+      "parentNodeId": "order-fsm",
+      "compactSummary": "CART -> PRICED -> RESERVED -> AUTHORIZED -> CAPTURED",
+      "nodes": [
+        {
+          "id": "st-cart",
+          "label": "CART",
+          "kind": "entry",
+          "tone": "accent",
+          "compactSummary": "Shopping in progress",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 14,
+              "endLine": 14
+            }
+          ]
+        },
+        {
+          "id": "st-priced",
+          "label": "PRICED",
+          "kind": "state",
+          "compactSummary": "Discounts and tax applied",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 15,
+              "endLine": 15
+            }
+          ]
+        },
+        {
+          "id": "st-reserved",
+          "label": "RESERVED",
+          "kind": "state",
+          "tone": "intent",
+          "compactSummary": "Stock locked",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 16,
+              "endLine": 16
+            }
+          ]
+        },
+        {
+          "id": "st-authorized",
+          "label": "AUTHORIZED",
+          "kind": "state",
+          "tone": "good",
+          "compactSummary": "Funds held",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 17,
+              "endLine": 17
+            }
+          ]
+        },
+        {
+          "id": "st-review",
+          "label": "REVIEW",
+          "kind": "state",
+          "tone": "warn",
+          "compactSummary": "Fraud analyst queue",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 18,
+              "endLine": 18
+            }
+          ]
+        },
+        {
+          "id": "st-captured",
+          "label": "CAPTURED",
+          "kind": "exit",
+          "tone": "good",
+          "compactSummary": "Settled",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 19,
+              "endLine": 19
+            }
+          ]
+        },
+        {
+          "id": "st-cancelled",
+          "label": "CANCELLED",
+          "kind": "error",
+          "tone": "bad",
+          "compactSummary": "Terminal",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 20,
+              "endLine": 20
+            }
+          ]
+        },
+        {
+          "id": "st-refunded",
+          "label": "REFUNDED",
+          "kind": "exit",
+          "tone": "warn",
+          "compactSummary": "Money returned",
+          "sourceRefs": [
+            {
+              "file": "checkout.py",
+              "startLine": 21,
+              "endLine": 21
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "sf1",
+          "from": "st-cart",
+          "to": "st-priced",
+          "label": "price",
+          "tone": "accent"
+        },
+        {
+          "id": "sf2",
+          "from": "st-priced",
+          "to": "st-reserved",
+          "label": "reserve",
+          "guard": "all lines in stock",
+          "tone": "good"
+        },
+        {
+          "id": "sf3",
+          "from": "st-priced",
+          "to": "st-cancelled",
+          "label": "abandon",
+          "tone": "bad"
+        },
+        {
+          "id": "sf4",
+          "from": "st-reserved",
+          "to": "st-authorized",
+          "label": "authorize",
+          "guard": "approved && risk < 0.72",
+          "tone": "good"
+        },
+        {
+          "id": "sf5",
+          "from": "st-reserved",
+          "to": "st-review",
+          "label": "hold",
+          "guard": "risk >= 0.72",
+          "style": "dashed",
+          "tone": "warn"
+        },
+        {
+          "id": "sf6",
+          "from": "st-reserved",
+          "to": "st-cancelled",
+          "label": "release",
+          "tone": "bad"
+        },
+        {
+          "id": "sf7",
+          "from": "st-review",
+          "to": "st-authorized",
+          "label": "approve",
+          "tone": "good"
+        },
+        {
+          "id": "sf8",
+          "from": "st-review",
+          "to": "st-cancelled",
+          "label": "reject",
+          "tone": "bad"
+        },
+        {
+          "id": "sf9",
+          "from": "st-authorized",
+          "to": "st-captured",
+          "label": "capture",
+          "tone": "good"
+        },
+        {
+          "id": "sf10",
+          "from": "st-authorized",
+          "to": "st-cancelled",
+          "label": "void",
+          "style": "dashed",
+          "tone": "bad"
+        },
+        {
+          "id": "sf11",
+          "from": "st-captured",
+          "to": "st-refunded",
+          "label": "refund",
+          "tone": "warn"
+        }
+      ]
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "checkout-tour",
+      "title": "Checkout: $184 Cart with Stacked Coupons",
+      "description": "One concrete order: a $184 cart with two stackable coupons and a $25 exclusive coupon, gold loyalty, 8.25% tax, low-risk payment, capture.",
+      "chartId": "checkout-system",
+      "speedMs": 1400,
+      "steps": [
+        {
+          "id": "c1",
+          "chartId": "checkout-system",
+          "nodeId": "cart-entry",
+          "title": "Cart received",
+          "stateVars": {
+            "lines": 3,
+            "subtotal": "$184.00"
+          }
+        },
+        {
+          "id": "c2",
+          "chartId": "checkout-system",
+          "nodeId": "pricing",
+          "title": "Stack promotions",
+          "stateVars": {
+            "stackable": 2,
+            "exclusive": 1
+          }
+        },
+        {
+          "id": "c3",
+          "chartId": "pricing-flow",
+          "nodeId": "p-exclusive",
+          "title": "Compare exclusive coupon",
+          "stateVars": {
+            "stacked": "$30",
+            "exclusive": "$25"
+          }
+        },
+        {
+          "id": "c4",
+          "chartId": "pricing-flow",
+          "edgeId": "pf4",
+          "title": "Take best discount",
+          "stateVars": {
+            "discount": "$55"
+          },
+          "note": "Stacked plus the best exclusive beats either alone"
+        },
+        {
+          "id": "c5",
+          "chartId": "pricing-flow",
+          "nodeId": "p-loyalty",
+          "title": "Gold loyalty bonus?",
+          "stateVars": {
+            "tier": "gold"
+          }
+        },
+        {
+          "id": "c6",
+          "chartId": "pricing-flow",
+          "nodeId": "p-loyalty-add",
+          "title": "Add 5% loyalty",
+          "stateVars": {
+            "discount": "$64.20"
+          }
+        },
+        {
+          "id": "c7",
+          "chartId": "pricing-flow",
+          "nodeId": "p-cap",
+          "title": "Cap at subtotal",
+          "stateVars": {
+            "taxable": "$119.80"
+          }
+        },
+        {
+          "id": "c8",
+          "chartId": "pricing-flow",
+          "nodeId": "p-tax-exempt",
+          "title": "Tax exempt?",
+          "stateVars": {
+            "exempt": false
+          }
+        },
+        {
+          "id": "c9",
+          "chartId": "pricing-flow",
+          "nodeId": "p-tax",
+          "title": "Charge 8.25% tax",
+          "stateVars": {
+            "tax": "$9.88"
+          }
+        },
+        {
+          "id": "c10",
+          "chartId": "pricing-flow",
+          "nodeId": "p-total",
+          "title": "Total due",
+          "stateVars": {
+            "total": "$129.68"
+          }
+        },
+        {
+          "id": "c11",
+          "chartId": "checkout-system",
+          "nodeId": "reserve",
+          "title": "Reserve inventory",
+          "stateVars": {
+            "state": "RESERVED"
+          }
+        },
+        {
+          "id": "c12",
+          "chartId": "payment-flow",
+          "nodeId": "pay-approved",
+          "title": "Gateway approves",
+          "stateVars": {
+            "approved": true
+          }
+        },
+        {
+          "id": "c13",
+          "chartId": "payment-flow",
+          "nodeId": "pay-risk",
+          "title": "Fraud gate",
+          "stateVars": {
+            "risk": 0.41
+          }
+        },
+        {
+          "id": "c14",
+          "chartId": "payment-flow",
+          "edgeId": "pa5",
+          "title": "Low risk -> AUTHORIZED",
+          "stateVars": {
+            "state": "AUTHORIZED"
+          },
+          "note": "Below 0.72 so no manual review"
+        },
+        {
+          "id": "c15",
+          "chartId": "order-fsm",
+          "nodeId": "st-captured",
+          "title": "Capture and settle",
+          "stateVars": {
+            "state": "CAPTURED"
+          }
+        },
+        {
+          "id": "c16",
+          "chartId": "checkout-system",
+          "nodeId": "capture",
+          "title": "Order closed",
+          "stateVars": {
+            "total": "$129.68"
+          }
+        }
+      ]
+    }
+  ],
+  "playback": {
+    "scenarioId": "checkout-tour",
+    "stepIndex": 0,
+    "playing": false,
+    "speedMs": 1400,
+    "autoNavigate": true
+  },
+  "board": {
+    "layout": "columns",
+    "columns": 2,
+    "density": "detailed",
+    "syncSelection": true,
+    "panes": [
+      {
+        "id": "pane-1",
+        "chartId": "pricing-flow",
+        "density": "detailed"
+      },
+      {
+        "id": "pane-2",
+        "chartId": "payment-flow",
+        "density": "detailed"
+      }
+    ]
+  }
+}

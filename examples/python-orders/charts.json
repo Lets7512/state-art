@@ -1,0 +1,127 @@
+{
+  "rootChartId": "python-orders-system",
+  "charts": [
+    {
+      "id": "python-orders-system",
+      "title": "Python OrderWorkflow Architecture",
+      "kind": "system",
+      "scope": "module",
+      "direction": "LR",
+      "summary": "Order lifecycle and payment retry subsystem in order_service.py",
+      "compactSummary": "Reserve Inventory -> Authorize Payment -> Capture/Cancel",
+      "groups": [
+        { "id": "grp-workflow", "label": "OrderWorkflow Methods", "tone": "accent" }
+      ],
+      "nodes": [
+        {
+          "id": "order-state-fsm",
+          "label": "OrderState Lifecycle",
+          "kind": "state",
+          "tone": "accent",
+          "compactSummary": "6 states from CREATED to CAPTURED/FAILED",
+          "summary": "Core enum states governing inventory reservation, payment authorization, and settlement.",
+          "invariants": ["Terminal states FAILED/CANCELLED/CAPTURED never re-enter"],
+          "sourceRefs": [{ "file": "order_service.py", "startLine": 8, "endLine": 14 }],
+          "childChartId": "python-order-fsm"
+        },
+        {
+          "id": "reserve-fn",
+          "label": "reserve_inventory()",
+          "kind": "subflow",
+          "group": "grp-workflow",
+          "tone": "default",
+          "compactSummary": "CREATED -> RESERVED | FAILED",
+          "summary": "Checks stock availability while OrderState is CREATED.",
+          "inputs": ["in_stock: bool"],
+          "outputs": ["OrderState"],
+          "sourceRefs": [{ "file": "order_service.py", "startLine": 34, "endLine": 42 }]
+        },
+        {
+          "id": "authorize-fn",
+          "label": "authorize_payment()",
+          "kind": "subflow",
+          "group": "grp-workflow",
+          "tone": "intent",
+          "compactSummary": "Retry-bounded payment auth",
+          "summary": "Records PaymentAttempt and transitions to AUTHORIZED or FAILED on max_retries.",
+          "inputs": ["amount_cents: int", "card_valid: bool"],
+          "outputs": ["OrderState"],
+          "invariants": ["retries <= max_retries before FAILED"],
+          "effects": ["appends PaymentAttempt"],
+          "sourceRefs": [{ "file": "order_service.py", "startLine": 44, "endLine": 65 }],
+          "childChartId": "python-authorize-flow"
+        },
+        {
+          "id": "capture-fn",
+          "label": "capture_or_cancel()",
+          "kind": "step",
+          "group": "grp-workflow",
+          "tone": "good",
+          "compactSummary": "Settle CAPTURED or CANCELLED",
+          "summary": "Cancels pre-capture orders or captures authorized funds.",
+          "inputs": ["cancel_requested: bool"],
+          "outputs": ["OrderState"],
+          "sourceRefs": [{ "file": "order_service.py", "startLine": 67, "endLine": 73 }]
+        }
+      ],
+      "edges": [
+        { "id": "pe1", "from": "order-state-fsm", "to": "reserve-fn", "label": "start", "tone": "accent" },
+        { "id": "pe2", "from": "reserve-fn", "to": "authorize-fn", "label": "in_stock", "guard": "state == RESERVED", "tone": "good" },
+        { "id": "pe3", "from": "authorize-fn", "to": "capture-fn", "label": "approved", "guard": "state == AUTHORIZED", "tone": "good" }
+      ]
+    },
+    {
+      "id": "python-order-fsm",
+      "title": "OrderState Statechart",
+      "kind": "statechart",
+      "scope": "module",
+      "direction": "LR",
+      "parentChartId": "python-orders-system",
+      "parentNodeId": "order-state-fsm",
+      "compactSummary": "CREATED -> RESERVED -> AUTHORIZED -> CAPTURED",
+      "nodes": [
+        { "id": "created", "label": "CREATED", "kind": "entry", "tone": "accent", "compactSummary": "Initial order", "sourceRefs": [{ "file": "order_service.py", "startLine": 9, "endLine": 9 }] },
+        { "id": "reserved", "label": "RESERVED", "kind": "state", "compactSummary": "Stock locked", "sourceRefs": [{ "file": "order_service.py", "startLine": 10, "endLine": 10 }] },
+        { "id": "authorized", "label": "AUTHORIZED", "kind": "state", "tone": "intent", "compactSummary": "Card hold active", "sourceRefs": [{ "file": "order_service.py", "startLine": 11, "endLine": 11 }] },
+        { "id": "captured", "label": "CAPTURED", "kind": "exit", "tone": "good", "compactSummary": "Settled", "sourceRefs": [{ "file": "order_service.py", "startLine": 12, "endLine": 12 }] },
+        { "id": "failed", "label": "FAILED", "kind": "error", "tone": "bad", "compactSummary": "Out of stock or retries", "sourceRefs": [{ "file": "order_service.py", "startLine": 13, "endLine": 13 }] },
+        { "id": "cancelled", "label": "CANCELLED", "kind": "error", "tone": "warn", "compactSummary": "Voided", "sourceRefs": [{ "file": "order_service.py", "startLine": 14, "endLine": 14 }] }
+      ],
+      "edges": [
+        { "id": "pf1", "from": "created", "to": "reserved", "label": "reserve", "guard": "in_stock", "tone": "good" },
+        { "id": "pf2", "from": "created", "to": "failed", "label": "reserve", "guard": "!in_stock", "tone": "bad" },
+        { "id": "pf3", "from": "reserved", "to": "authorized", "label": "authorize", "guard": "card_valid", "tone": "good" },
+        { "id": "pf4", "from": "reserved", "to": "reserved", "label": "retry", "guard": "retries <= max", "style": "dashed", "tone": "warn" },
+        { "id": "pf5", "from": "reserved", "to": "failed", "label": "exhausted", "guard": "retries > max", "tone": "bad" },
+        { "id": "pf6", "from": "reserved", "to": "cancelled", "label": "amount<=0", "tone": "warn" },
+        { "id": "pf7", "from": "authorized", "to": "captured", "label": "capture", "tone": "good" },
+        { "id": "pf8", "from": "authorized", "to": "cancelled", "label": "cancel", "style": "dashed", "tone": "warn" }
+      ]
+    },
+    {
+      "id": "python-authorize-flow",
+      "title": "authorize_payment() Flowchart",
+      "kind": "flowchart",
+      "scope": "function",
+      "direction": "TB",
+      "parentChartId": "python-orders-system",
+      "parentNodeId": "authorize-fn",
+      "compactSummary": "Check RESERVED -> amount>0 -> record attempt -> branch",
+      "nodes": [
+        { "id": "chk-state", "label": "State == RESERVED?", "kind": "decision", "compactSummary": "Raise ValueError if not", "sourceRefs": [{ "file": "order_service.py", "startLine": 45, "endLine": 46 }] },
+        { "id": "chk-amt", "label": "amount_cents <= 0?", "kind": "decision", "compactSummary": "Cancel invalid amount", "sourceRefs": [{ "file": "order_service.py", "startLine": 47, "endLine": 50 }] },
+        { "id": "rec-attempt", "label": "Append PaymentAttempt", "kind": "io", "tone": "accent", "compactSummary": "Log attempt_no", "sourceRefs": [{ "file": "order_service.py", "startLine": 51, "endLine": 57 }] },
+        { "id": "chk-card", "label": "card_valid?", "kind": "decision", "compactSummary": "Approve vs increment retry", "sourceRefs": [{ "file": "order_service.py", "startLine": 58, "endLine": 65 }] },
+        { "id": "ret-auth", "label": "Set AUTHORIZED", "kind": "exit", "tone": "good", "compactSummary": "Approved", "sourceRefs": [{ "file": "order_service.py", "startLine": 58, "endLine": 60 }] },
+        { "id": "ret-fail", "label": "Retries > max_retries -> FAILED", "kind": "error", "tone": "bad", "compactSummary": "Fail or wait retry", "sourceRefs": [{ "file": "order_service.py", "startLine": 61, "endLine": 65 }] }
+      ],
+      "edges": [
+        { "id": "pa1", "from": "chk-state", "to": "chk-amt", "label": "yes" },
+        { "id": "pa2", "from": "chk-amt", "to": "rec-attempt", "label": "no (>0)" },
+        { "id": "pa3", "from": "rec-attempt", "to": "chk-card" },
+        { "id": "pa4", "from": "chk-card", "to": "ret-auth", "label": "yes", "tone": "good" },
+        { "id": "pa5", "from": "chk-card", "to": "ret-fail", "label": "no", "tone": "bad" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "state-art",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Hierarchical, hash-tracked flowcharts and statecharts for any codebase or document, with an interactive multi-pane viewer and TLA+/Lean verification.",
+  "bin": {
+    "state-art": "./skills/state-art/scripts/state-art.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bun --bun x tsc --noEmit",
+    "check": "bun run typecheck && bun test",
+    "bump": "bun tools/bump-version.ts",
+    "checksums": "bun tools/checksums.ts",
+    "start": "bun ./skills/state-art/scripts/state-art.ts serve --store .state-art/store.json --root ."
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  },
+  "license": "GPL-3.0-or-later",
+  "engines": { "bun": ">=1.1" }
+}

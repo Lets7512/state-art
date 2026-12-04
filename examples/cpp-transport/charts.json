@@ -1,0 +1,98 @@
+{
+  "rootChartId": "cpp-transport-root",
+  "charts": [
+    {
+      "id": "cpp-transport-root",
+      "title": "C++ TransportSession Overview",
+      "kind": "system",
+      "scope": "module",
+      "direction": "LR",
+      "summary": "TCP/TLS packet state machine in session.hpp",
+      "compactSummary": "Connect -> Handshake -> Data/MTU -> Close",
+      "nodes": [
+        {
+          "id": "conn-fsm",
+          "label": "ConnState Machine",
+          "kind": "state",
+          "tone": "accent",
+          "compactSummary": "Disconnected..Faulted",
+          "sourceRefs": [{ "file": "session.hpp", "startLine": 5, "endLine": 11 }],
+          "childChartId": "cpp-conn-statechart"
+        },
+        {
+          "id": "on-connect",
+          "label": "on_connect_request()",
+          "kind": "step",
+          "compactSummary": "Verify tls_ready",
+          "inputs": ["tls_ready: bool"],
+          "outputs": ["ConnState"],
+          "sourceRefs": [{ "file": "session.hpp", "startLine": 26, "endLine": 37 }]
+        },
+        {
+          "id": "on-frame",
+          "label": "on_frame(PacketFrame)",
+          "kind": "subflow",
+          "tone": "intent",
+          "compactSummary": "SYN+ACK / MTU / FIN routing",
+          "inputs": ["frame: const PacketFrame&"],
+          "outputs": ["ConnState"],
+          "invariants": ["payload_bytes <= 1400 in Open state"],
+          "sourceRefs": [{ "file": "session.hpp", "startLine": 39, "endLine": 67 }],
+          "childChartId": "cpp-on-frame-flow"
+        }
+      ],
+      "edges": [
+        { "id": "ce1", "from": "conn-fsm", "to": "on-connect", "label": "init" },
+        { "id": "ce2", "from": "on-connect", "to": "on-frame", "label": "Handshaking", "tone": "accent" }
+      ]
+    },
+    {
+      "id": "cpp-conn-statechart",
+      "title": "ConnState Transitions",
+      "kind": "statechart",
+      "scope": "module",
+      "direction": "LR",
+      "parentChartId": "cpp-transport-root",
+      "parentNodeId": "conn-fsm",
+      "compactSummary": "Disconnected -> Handshaking -> Open -> HalfClosed",
+      "nodes": [
+        { "id": "disconnected", "label": "Disconnected", "kind": "entry", "compactSummary": "Idle socket", "sourceRefs": [{ "file": "session.hpp", "startLine": 6, "endLine": 6 }] },
+        { "id": "handshaking", "label": "Handshaking", "kind": "state", "tone": "accent", "compactSummary": "Await SYN+ACK", "sourceRefs": [{ "file": "session.hpp", "startLine": 7, "endLine": 7 }] },
+        { "id": "open", "label": "Open", "kind": "state", "tone": "good", "compactSummary": "Stream frames", "sourceRefs": [{ "file": "session.hpp", "startLine": 8, "endLine": 8 }] },
+        { "id": "half-closed", "label": "HalfClosed", "kind": "state", "tone": "warn", "compactSummary": "Await FIN-ACK", "sourceRefs": [{ "file": "session.hpp", "startLine": 9, "endLine": 9 }] },
+        { "id": "faulted", "label": "Faulted", "kind": "error", "tone": "bad", "compactSummary": "TLS/MTU/frame fault", "sourceRefs": [{ "file": "session.hpp", "startLine": 10, "endLine": 10 }] }
+      ],
+      "edges": [
+        { "id": "cs1", "from": "disconnected", "to": "handshaking", "label": "connect", "guard": "tls_ready", "tone": "accent" },
+        { "id": "cs2", "from": "disconnected", "to": "faulted", "label": "connect", "guard": "!tls_ready", "tone": "bad" },
+        { "id": "cs3", "from": "handshaking", "to": "open", "label": "frame", "guard": "syn && ack", "tone": "good" },
+        { "id": "cs4", "from": "handshaking", "to": "faulted", "label": "bad frame", "tone": "bad" },
+        { "id": "cs5", "from": "open", "to": "open", "label": "data", "guard": "bytes <= 1400", "style": "dashed" },
+        { "id": "cs6", "from": "open", "to": "faulted", "label": "mtu > 1400", "tone": "bad" },
+        { "id": "cs7", "from": "open", "to": "half-closed", "label": "fin", "tone": "warn" },
+        { "id": "cs8", "from": "half-closed", "to": "disconnected", "label": "ack", "tone": "good" }
+      ]
+    },
+    {
+      "id": "cpp-on-frame-flow",
+      "title": "on_frame() Branch Flowchart",
+      "kind": "flowchart",
+      "scope": "function",
+      "direction": "TB",
+      "parentChartId": "cpp-transport-root",
+      "parentNodeId": "on-frame",
+      "compactSummary": "Dispatch by state_ (Handshaking / Open / HalfClosed)",
+      "nodes": [
+        { "id": "chk-hs", "label": "state_ == Handshaking?", "kind": "decision", "compactSummary": "Check SYN && ACK", "sourceRefs": [{ "file": "session.hpp", "startLine": 40, "endLine": 48 }] },
+        { "id": "chk-open", "label": "state_ == Open?", "kind": "decision", "compactSummary": "Check FIN or MTU", "sourceRefs": [{ "file": "session.hpp", "startLine": 49, "endLine": 62 }] },
+        { "id": "record-rx", "label": "Increment tx_count_ & push rx_bytes_", "kind": "io", "tone": "good", "compactSummary": "Valid payload", "sourceRefs": [{ "file": "session.hpp", "startLine": 59, "endLine": 61 }] },
+        { "id": "chk-hc", "label": "HalfClosed && frame.ack?", "kind": "decision", "compactSummary": "Reset to Disconnected", "sourceRefs": [{ "file": "session.hpp", "startLine": 63, "endLine": 66 }] }
+      ],
+      "edges": [
+        { "id": "cf1", "from": "chk-hs", "to": "chk-open", "label": "false" },
+        { "id": "cf2", "from": "chk-open", "to": "record-rx", "label": "!fin && <=1400", "tone": "good" },
+        { "id": "cf3", "from": "chk-open", "to": "chk-hc", "label": "false" }
+      ]
+    }
+  ]
+}

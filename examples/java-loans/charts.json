@@ -1,0 +1,75 @@
+{
+  "rootChartId": "java-loan-root",
+  "charts": [
+    {
+      "id": "java-loan-root",
+      "title": "Java LoanPipeline Overview",
+      "kind": "system",
+      "scope": "module",
+      "direction": "LR",
+      "summary": "Automated underwriting and manual review escalation in LoanPipeline.java",
+      "compactSummary": "KYC + Credit Score -> Ratio Check -> Manual Escalation",
+      "nodes": [
+        {
+          "id": "decision-enum",
+          "label": "Decision Enum",
+          "kind": "state",
+          "tone": "accent",
+          "compactSummary": "PENDING / UNDER_REVIEW / APPROVED / REJECTED",
+          "sourceRefs": [{ "file": "LoanPipeline.java", "startLine": 4, "endLine": 9 }]
+        },
+        {
+          "id": "eval-fn",
+          "label": "evaluate()",
+          "kind": "subflow",
+          "tone": "intent",
+          "compactSummary": "KYC, credit >= 580, 4x income",
+          "inputs": ["Application", "kycVerified"],
+          "outputs": ["Decision"],
+          "sourceRefs": [{ "file": "LoanPipeline.java", "startLine": 13, "endLine": 25 }],
+          "childChartId": "java-eval-flow"
+        },
+        {
+          "id": "manual-fn",
+          "label": "escalateManualReview()",
+          "kind": "step",
+          "tone": "good",
+          "compactSummary": "Underwriter signoff gate",
+          "inputs": ["Decision", "underwriterSignoff"],
+          "outputs": ["Decision"],
+          "sourceRefs": [{ "file": "LoanPipeline.java", "startLine": 27, "endLine": 32 }]
+        }
+      ],
+      "edges": [
+        { "id": "je1", "from": "decision-enum", "to": "eval-fn", "label": "apply" },
+        { "id": "je2", "from": "eval-fn", "to": "manual-fn", "label": "UNDER_REVIEW", "tone": "warn" }
+      ]
+    },
+    {
+      "id": "java-eval-flow",
+      "title": "evaluate() Underwriting Flowchart",
+      "kind": "flowchart",
+      "scope": "function",
+      "direction": "TB",
+      "parentChartId": "java-loan-root",
+      "parentNodeId": "eval-fn",
+      "compactSummary": "KYC -> Credit/Income -> 4x Ratio -> Decision",
+      "nodes": [
+        { "id": "kyc", "label": "kycVerified?", "kind": "decision", "tone": "accent", "compactSummary": "Require KYC", "sourceRefs": [{ "file": "LoanPipeline.java", "startLine": 14, "endLine": 16 }] },
+        { "id": "score", "label": "creditScore >= 580 && income > 0?", "kind": "decision", "compactSummary": "Minimum credit gate", "sourceRefs": [{ "file": "LoanPipeline.java", "startLine": 17, "endLine": 19 }] },
+        { "id": "ratio", "label": "requested <= 4 * income?", "kind": "decision", "compactSummary": "Eligibility ratio", "sourceRefs": [{ "file": "LoanPipeline.java", "startLine": 20, "endLine": 23 }] },
+        { "id": "rejected", "label": "Decision.REJECTED", "kind": "error", "tone": "bad", "compactSummary": "Auto reject", "sourceRefs": [{ "file": "LoanPipeline.java", "startLine": 15, "endLine": 18 }] },
+        { "id": "review", "label": "Decision.UNDER_REVIEW", "kind": "state", "tone": "warn", "compactSummary": "Manual underwriter", "sourceRefs": [{ "file": "LoanPipeline.java", "startLine": 22, "endLine": 22 }] },
+        { "id": "approved", "label": "Decision.APPROVED", "kind": "exit", "tone": "good", "compactSummary": "Auto approve", "sourceRefs": [{ "file": "LoanPipeline.java", "startLine": 24, "endLine": 24 }] }
+      ],
+      "edges": [
+        { "id": "jf1", "from": "kyc", "to": "rejected", "label": "false", "tone": "bad" },
+        { "id": "jf2", "from": "kyc", "to": "score", "label": "true", "tone": "good" },
+        { "id": "jf3", "from": "score", "to": "rejected", "label": "false", "tone": "bad" },
+        { "id": "jf4", "from": "score", "to": "ratio", "label": "true", "tone": "good" },
+        { "id": "jf5", "from": "ratio", "to": "review", "label": "false (exceeds)", "tone": "warn" },
+        { "id": "jf6", "from": "ratio", "to": "approved", "label": "true", "tone": "good" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "state-art",
+  "owner": {
+    "name": "Omar Ibrahim Sabek",
+    "url": "https://github.com/Lets7512"
+  },
+  "metadata": {
+    "description": "state-art: hierarchical, hash-tracked flowcharts and statecharts for Claude Code and omp."
+  },
+  "plugins": [
+    {
+      "name": "state-art",
+      "source": "./",
+      "description": "Map any codebase or document as hierarchical flowcharts and statecharts, keep them in sync with SHA-256 source anchors, step through scenarios, and verify them with TLA+/TLC and Lean 4.",
+      "category": "development",
+      "keywords": ["statechart", "flowchart", "architecture", "verification"]
+    }
+  ]
+}

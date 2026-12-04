@@ -1,0 +1,14 @@
+{
+  "name": "state-art",
+  "interface": {
+    "displayName": "state-art"
+  },
+  "plugins": [
+    {
+      "name": "state-art",
+      "source": { "source": "local", "path": "./" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

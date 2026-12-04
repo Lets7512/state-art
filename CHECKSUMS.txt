@@ -1,0 +1,12 @@
+# state-art 0.1.0: SHA-256 of every file the plugin runs from.
+# Check an installed copy: bun tools/checksums.ts --check <installed folder>
+95e8736a2749b72c021b3ce0e3d5fc0ef3a6001d8e7c7ba6dfbbc0f26b3ffd6f  .agents/plugins/marketplace.json
+d914c228bef3ab1a79c493d0be41c34cd28aa1d8453469e394be2a1471e9163f  .claude-plugin/marketplace.json
+97dbf0360f877a07b6b17b63b561f958cd94fd337908e291a819ea1905d1906b  .claude-plugin/plugin.json
+9138f75455dae46cc4508b0cec10b42726cb292316f639938a143c3efc7714fd  .codex-plugin/plugin.json
+d914c228bef3ab1a79c493d0be41c34cd28aa1d8453469e394be2a1471e9163f  .omp-plugin/marketplace.json
+08dbed8d3632e9a9f15e66d5b80840c56501f3c1ff8c89c1501848a5f97a47df  package.json
+97dbf0360f877a07b6b17b63b561f958cd94fd337908e291a819ea1905d1906b  plugin.json
+d8ad306d354757ac18c4fda0e83ee6c72f07a220566f9d0a601e611b9d7853b4  skills/state-art/SKILL.md
+dd7a38865910e838a7ad49e8c8b1a9f5b98013a7de8a881ed8aecf794ce2630b  skills/state-art/references/schema.md
+5b7922351938554fdbb8e3c528aa2e724a96459ea5c554564dd0195ca60fe764  skills/state-art/scripts/state-art.ts

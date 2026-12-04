@@ -1,0 +1,97 @@
+{
+  "rootChartId": "rust-scheduler-root",
+  "charts": [
+    {
+      "id": "rust-scheduler-root",
+      "title": "Rust WorkerTask Scheduler",
+      "kind": "system",
+      "scope": "module",
+      "direction": "LR",
+      "summary": "Lease acquisition, step execution, and dead-letter state machine in scheduler.rs",
+      "compactSummary": "Queued -> Lease -> Execute -> Completed | DeadLetter",
+      "nodes": [
+        {
+          "id": "job-phase",
+          "label": "JobPhase Statechart",
+          "kind": "state",
+          "tone": "accent",
+          "compactSummary": "Queued / Leased / Running / Completed / DeadLetter",
+          "sourceRefs": [{ "file": "scheduler.rs", "startLine": 2, "endLine": 8 }],
+          "childChartId": "rust-phase-fsm"
+        },
+        {
+          "id": "lease-fn",
+          "label": "acquire_lease()",
+          "kind": "step",
+          "compactSummary": "Queued -> Leased (attempt += 1)",
+          "inputs": ["worker_ready: bool"],
+          "outputs": ["Result<JobPhase, &str>"],
+          "sourceRefs": [{ "file": "scheduler.rs", "startLine": 28, "endLine": 38 }]
+        },
+        {
+          "id": "exec-fn",
+          "label": "execute_step()",
+          "kind": "subflow",
+          "tone": "intent",
+          "compactSummary": "Heartbeat + output check -> retry/DLQ",
+          "inputs": ["heartbeat_ok: bool", "output_valid: bool"],
+          "outputs": ["JobPhase"],
+          "sourceRefs": [{ "file": "scheduler.rs", "startLine": 40, "endLine": 67 }],
+          "childChartId": "rust-exec-flow"
+        }
+      ],
+      "edges": [
+        { "id": "re1", "from": "job-phase", "to": "lease-fn", "label": "poll" },
+        { "id": "re2", "from": "lease-fn", "to": "exec-fn", "label": "Ok(Leased)", "tone": "good" }
+      ]
+    },
+    {
+      "id": "rust-phase-fsm",
+      "title": "JobPhase Statechart",
+      "kind": "statechart",
+      "scope": "module",
+      "direction": "LR",
+      "parentChartId": "rust-scheduler-root",
+      "parentNodeId": "job-phase",
+      "compactSummary": "Queued <-> Leased -> Running -> Completed | DeadLetter",
+      "nodes": [
+        { "id": "queued", "label": "Queued", "kind": "entry", "compactSummary": "Ready for lease", "sourceRefs": [{ "file": "scheduler.rs", "startLine": 3, "endLine": 3 }] },
+        { "id": "leased", "label": "Leased", "kind": "state", "tone": "accent", "compactSummary": "Attempt incremented", "sourceRefs": [{ "file": "scheduler.rs", "startLine": 4, "endLine": 4 }] },
+        { "id": "running", "label": "Running", "kind": "state", "tone": "intent", "compactSummary": "Worker executing", "sourceRefs": [{ "file": "scheduler.rs", "startLine": 5, "endLine": 5 }] },
+        { "id": "completed", "label": "Completed", "kind": "exit", "tone": "good", "compactSummary": "Output valid", "sourceRefs": [{ "file": "scheduler.rs", "startLine": 6, "endLine": 6 }] },
+        { "id": "dead-letter", "label": "DeadLetter", "kind": "error", "tone": "bad", "compactSummary": "attempt >= max_attempts", "sourceRefs": [{ "file": "scheduler.rs", "startLine": 7, "endLine": 7 }] }
+      ],
+      "edges": [
+        { "id": "rf1", "from": "queued", "to": "leased", "label": "acquire_lease", "guard": "worker_ready", "tone": "accent" },
+        { "id": "rf2", "from": "leased", "to": "running", "label": "execute_step", "guard": "heartbeat_ok", "tone": "good" },
+        { "id": "rf3", "from": "leased", "to": "queued", "label": "requeue", "guard": "!heartbeat_ok && retry", "style": "dashed", "tone": "warn" },
+        { "id": "rf4", "from": "leased", "to": "dead-letter", "label": "exhausted", "guard": "attempt >= max", "tone": "bad" },
+        { "id": "rf5", "from": "running", "to": "completed", "label": "finish", "guard": "output_valid", "tone": "good" },
+        { "id": "rf6", "from": "running", "to": "queued", "label": "retry", "guard": "!output_valid && retry", "style": "dashed", "tone": "warn" },
+        { "id": "rf7", "from": "running", "to": "dead-letter", "label": "exhausted", "guard": "attempt >= max", "tone": "bad" }
+      ]
+    },
+    {
+      "id": "rust-exec-flow",
+      "title": "execute_step() Match Flowchart",
+      "kind": "flowchart",
+      "scope": "function",
+      "direction": "TB",
+      "parentChartId": "rust-scheduler-root",
+      "parentNodeId": "exec-fn",
+      "compactSummary": "match self.phase -> Leased / Running -> requeue_or_dead_letter",
+      "nodes": [
+        { "id": "match-phase", "label": "match self.phase", "kind": "decision", "tone": "accent", "compactSummary": "Leased | Running | other", "sourceRefs": [{ "file": "scheduler.rs", "startLine": 41, "endLine": 57 }] },
+        { "id": "hb-chk", "label": "heartbeat_ok?", "kind": "decision", "compactSummary": "From Leased arm", "sourceRefs": [{ "file": "scheduler.rs", "startLine": 42, "endLine": 48 }] },
+        { "id": "out-chk", "label": "output_valid?", "kind": "decision", "compactSummary": "From Running arm", "sourceRefs": [{ "file": "scheduler.rs", "startLine": 49, "endLine": 55 }] },
+        { "id": "dlq", "label": "requeue_or_dead_letter()", "kind": "step", "tone": "warn", "compactSummary": "Queued vs DeadLetter", "sourceRefs": [{ "file": "scheduler.rs", "startLine": 61, "endLine": 67 }] }
+      ],
+      "edges": [
+        { "id": "rx1", "from": "match-phase", "to": "hb-chk", "label": "Leased" },
+        { "id": "rx2", "from": "match-phase", "to": "out-chk", "label": "Running" },
+        { "id": "rx3", "from": "hb-chk", "to": "dlq", "label": "false", "tone": "warn" },
+        { "id": "rx4", "from": "out-chk", "to": "dlq", "label": "false", "tone": "warn" }
+      ]
+    }
+  ]
+}
