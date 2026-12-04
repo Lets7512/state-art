@@ -198,11 +198,11 @@ Playback guarantees:
 ```json
 {
   "ok": true,
-  "chartId": "hsmc-pipeline-flow",
+  "chartId": "pricing-flow",
   "outDir": "/abs/.state-art/verify",
   "structural": { "ok": true, "issues": [] },
-  "tla": { "ran": true, "ok": true, "path": ".../SA_hsmc_pipeline_flow.tla", "cfgPath": ".../SA_hsmc_pipeline_flow.cfg", "output": "Model checking completed. No error has been found." },
-  "lean": { "ran": true, "ok": true, "path": ".../hsmc_pipeline_flow.lean", "output": "(no diagnostics)" }
+  "tla": { "ran": true, "ok": true, "path": ".../SA_pricing_flow.tla", "cfgPath": ".../SA_pricing_flow.cfg", "output": "Model checking completed. No error has been found." },
+  "lean": { "ran": true, "ok": true, "path": ".../pricing_flow.lean", "output": "(no diagnostics)" }
 }
 ```
 

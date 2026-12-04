@@ -496,9 +496,9 @@ describe("state-art hierarchical charts, hash tracking, and multi-pane board", (
     expect(srcJson.docKind).toBe("text");
     expect(srcJson.lines.map((l) => l.text).join("\n")).toContain("Run kriging LCB search");
 
-    // Verify real external PDF support if /mnt/passport/EDA/Papers/eetop.cn_Whitepaper_Fast-PVT.pdf exists
-    const samplePdf = "/mnt/passport/EDA/Papers/eetop.cn_Whitepaper_Fast-PVT.pdf";
-    if (require("node:fs").existsSync(samplePdf)) {
+    // Verify external PDF support when a sample document is provided.
+    const samplePdf = process.env.STATE_ART_SAMPLE_PDF;
+    if (samplePdf && require("node:fs").existsSync(samplePdf)) {
       const pdfChart = parseChartDocument(
         {
           id: "pdf-doc",
@@ -526,7 +526,7 @@ describe("state-art hierarchical charts, hash tracking, and multi-pane board", (
       expect(pdfSrcRes.status).toBe(200);
       const pdfSrcJson = (await pdfSrcRes.json()) as { docKind: string; lines: Array<{ text: string }> };
       expect(pdfSrcJson.docKind).toBe("pdf");
-      expect(pdfSrcJson.lines.map((l) => l.text).join("\n")).toContain("Fast PVT");
+      expect(pdfSrcJson.lines.length).toBeGreaterThan(0);
     }
   });
 

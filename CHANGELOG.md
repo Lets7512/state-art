@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 (2026-12-04)
+
+- **Generic examples everywhere:** the verification example in `references/schema.md` now uses the bundled `pricing-flow` chart, and the optional PDF test reads a document from `STATE_ART_SAMPLE_PDF` instead of a machine-specific path.
+
 ## 0.1.2 (2026-12-04)
 
 - **Plugin icon:** added a square 1024 px icon at `.claude-plugin/icon.png` (mirrored for Codex) so `claude plugin validate` reports no icon warning and listings show a mark.

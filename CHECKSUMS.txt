@@ -1,14 +1,14 @@
-# state-art 0.1.2: SHA-256 of every file the plugin runs from.
+# state-art 0.1.3: SHA-256 of every file the plugin runs from.
 # Check an installed copy: bun tools/checksums.ts --check <installed folder>
 95e8736a2749b72c021b3ce0e3d5fc0ef3a6001d8e7c7ba6dfbbc0f26b3ffd6f  .agents/plugins/marketplace.json
 acc019840039f3f5657a01f3bac3ba1cdb17ede7e7a21074a2681e5fd16a4b34  .claude-plugin/icon.png
 d914c228bef3ab1a79c493d0be41c34cd28aa1d8453469e394be2a1471e9163f  .claude-plugin/marketplace.json
-a504227365cfdc6fb420eba8197737ff5418c7d2e57f1bfc13a3e06eada393db  .claude-plugin/plugin.json
+4d113d74e91085eb67bea679f7ab581ec691e3ae48dd4aecebf9e0d2cdeaaef8  .claude-plugin/plugin.json
 acc019840039f3f5657a01f3bac3ba1cdb17ede7e7a21074a2681e5fd16a4b34  .codex-plugin/icon.png
-bfcc793e5d3600d13fc859f01e8646ac057a3ba0725804fdf5dc396ad1daa2d1  .codex-plugin/plugin.json
+229ef0177c1157bb524b28a9c0fd211bed20717e78bdbaf153bf57a362e54a1b  .codex-plugin/plugin.json
 d914c228bef3ab1a79c493d0be41c34cd28aa1d8453469e394be2a1471e9163f  .omp-plugin/marketplace.json
-0eb9d5c44cc70f3a0dc3b3057eb6c5ed14499952b56a34c059419f5a4ef437cd  package.json
-a504227365cfdc6fb420eba8197737ff5418c7d2e57f1bfc13a3e06eada393db  plugin.json
+53adcdf65934ea21ee1eab4dbfe8490bf9e57e9dbb3f89e91016f8f33a14b091  package.json
+4d113d74e91085eb67bea679f7ab581ec691e3ae48dd4aecebf9e0d2cdeaaef8  plugin.json
 d8ad306d354757ac18c4fda0e83ee6c72f07a220566f9d0a601e611b9d7853b4  skills/state-art/SKILL.md
-dd7a38865910e838a7ad49e8c8b1a9f5b98013a7de8a881ed8aecf794ce2630b  skills/state-art/references/schema.md
+cc6e353b71829d22e86f0f4bdf2d693b2133e0d08d023b579040660723b24033  skills/state-art/references/schema.md
 5b7922351938554fdbb8e3c528aa2e724a96459ea5c554564dd0195ca60fe764  skills/state-art/scripts/state-art.ts
