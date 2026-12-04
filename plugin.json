@@ -1,6 +1,6 @@
 {
   "name": "state-art",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Hierarchical, SHA-256 hash-tracked flowcharts and statecharts for any codebase or document, with an interactive multi-pane viewer, scenario walkthroughs, and TLA+/TLC and Lean 4 verification.",
   "author": {
     "name": "Omar Ibrahim Sabek",

@@ -57,7 +57,7 @@ describe("state-art release hygiene", () => {
   });
 
   test("the README screenshots exist", () => {
-    for (const shot of ["docs/images/checkout.png", "docs/images/steps.png", "docs/images/logo.svg"]) {
+    for (const shot of ["docs/images/checkout.png", "docs/images/steps.png", "docs/images/logo.svg", ".claude-plugin/icon.png", ".codex-plugin/icon.png"]) {
       expect(existsSync(join(REPO, shot))).toBe(true);
     }
   });

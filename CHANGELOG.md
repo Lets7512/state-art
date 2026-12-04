@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-04)
+
+- **Plugin icon:** added a square 1024 px icon at `.claude-plugin/icon.png` (mirrored for Codex) so `claude plugin validate` reports no icon warning and listings show a mark.
+
 ## 0.1.1 (2026-12-04)
 
 - **Docs:** Claude Code treats third-party marketplaces as manual-update until auto-update is enabled for the marketplace; the install guide now says so and still recommends updating by hand or enabling auto-update. Release flow and manifests are unchanged.

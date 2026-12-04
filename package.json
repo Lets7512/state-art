@@ -1,6 +1,6 @@
 {
   "name": "state-art",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "Hierarchical, hash-tracked flowcharts and statecharts for any codebase or document, with an interactive multi-pane viewer and TLA+/Lean verification.",

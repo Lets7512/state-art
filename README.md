@@ -12,7 +12,7 @@ An agent reads your codebase or document and draws hierarchical flowcharts and s
 [![omp plugin](https://img.shields.io/badge/omp-plugin-f86b1d?style=flat-square)](https://github.com/Lets7512/state-art)
 [![Codex plugin](https://img.shields.io/badge/Codex-plugin-111?style=flat-square)](docs/install.md#codex)
 [![Tests](https://img.shields.io/github/actions/workflow/status/Lets7512/state-art/test.yml?branch=main&style=flat-square&label=tests)](https://github.com/Lets7512/state-art/actions/workflows/test.yml)
-[![Version](https://img.shields.io/badge/version-0.1.1-111?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.2-111?style=flat-square)](CHANGELOG.md)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-111?style=flat-square)](LICENSE)
 [![Bun ≥1.1](https://img.shields.io/badge/bun-%E2%89%A51.1-111?style=flat-square)](https://bun.sh)
 [![Zero runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-0-111?style=flat-square)](#how-it-works)
