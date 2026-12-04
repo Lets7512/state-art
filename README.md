@@ -12,7 +12,7 @@ An agent reads your codebase or document and draws hierarchical flowcharts and s
 [![omp plugin](https://img.shields.io/badge/omp-plugin-f86b1d?style=flat-square)](https://github.com/Lets7512/state-art)
 [![Codex plugin](https://img.shields.io/badge/Codex-plugin-111?style=flat-square)](docs/install.md#codex)
 [![Tests](https://img.shields.io/github/actions/workflow/status/Lets7512/state-art/test.yml?branch=main&style=flat-square&label=tests)](https://github.com/Lets7512/state-art/actions/workflows/test.yml)
-[![Version](https://img.shields.io/badge/version-0.1.0-111?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.1-111?style=flat-square)](CHANGELOG.md)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-111?style=flat-square)](LICENSE)
 [![Bun ≥1.1](https://img.shields.io/badge/bun-%E2%89%A51.1-111?style=flat-square)](https://bun.sh)
 [![Zero runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-0-111?style=flat-square)](#how-it-works)
@@ -113,7 +113,7 @@ claude plugin marketplace add Lets7512/state-art
 claude plugin install state-art@state-art
 ```
 
-Start a new session and ask for a map. Claude Code updates third-party marketplace plugins when the plugin version changes; to update by hand, run `claude plugin update state-art@state-art`.
+Start a new session and ask for a map. Third-party marketplaces are manual-update by default: enable auto-update once from `/plugin` → **Marketplaces** → `state-art`, or run `claude plugin update state-art@state-art`. Every release changes the version, which is what makes the update visible.
 
 ### omp
 
@@ -268,7 +268,7 @@ Yes. Point it at a folder that holds the repos, or at a monorepo. Parent and chi
 <details>
 <summary><b>How do updates reach me?</b></summary>
 
-Through the marketplace that installed the plugin. Claude Code updates when `plugin.json` changes version; omp checks according to `marketplace.autoUpdate`; Codex updates through its plugin manager. Only the versioned manifest change triggers an update, which is why every release bumps it.
+Through the marketplace that installed the plugin. Claude Code updates when `plugin.json` changes version and auto-update is enabled for the marketplace (otherwise `claude plugin update state-art@state-art`); omp checks according to `marketplace.autoUpdate`; Codex updates through its plugin manager. Only the versioned manifest change triggers an update, which is why every release bumps it.
 </details>
 
 ## Contributing

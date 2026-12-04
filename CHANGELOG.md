@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (2026-12-04)
+
+- **Docs:** Claude Code treats third-party marketplaces as manual-update until auto-update is enabled for the marketplace; the install guide now says so and still recommends updating by hand or enabling auto-update. Release flow and manifests are unchanged.
+
 ## 0.1.0 (2026-12-04)
 
 - **First public release.** Hierarchical flowcharts and statecharts for any codebase or document, backed by one JSON store.
