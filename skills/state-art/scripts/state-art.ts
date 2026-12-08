@@ -11,7 +11,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 export const STORE_VERSION = "state-art.store.v1" as const;
 
-export type ChartKind = "flowchart" | "statechart" | "system";
+export type ChartKind = "flowchart" | "statechart" | "system" | "sequence";
 export type ChartScope = "codebase" | "subsystem" | "module" | "function" | "fragment";
 export type ChartDirection = "TB" | "LR";
 export type NodeKind =
@@ -81,6 +81,9 @@ export interface ChartEdge {
   tone?: SemanticTone;
   style?: EdgeStyle;
   notes?: string;
+  /** Sequence charts: 1-based message order. Authored order is the fallback. */
+  seq?: number;
+  sourceRefs?: SourceRef[];
 }
 
 export interface ChartDocument {
@@ -177,7 +180,9 @@ export type RefStatusKind = "clean" | "shifted" | "modified" | "missing" | "unan
 
 export interface SourceRefStatus {
   chartId: string;
-  nodeId: string;
+  nodeId?: string;
+  /** Set when the anchor belongs to a sequence message (ChartEdge.sourceRefs). */
+  edgeId?: string;
   refIndex: number;
   file: string;
   startLine: number;
@@ -230,7 +235,7 @@ export interface BoardPresetSpec {
 // Boundary parsing & validation helpers (zero unvalidated `as` casts)
 // ---------------------------------------------------------------------------
 
-const CHART_KINDS: ReadonlySet<ChartKind> = new Set(["flowchart", "statechart", "system"]);
+const CHART_KINDS: ReadonlySet<ChartKind> = new Set(["flowchart", "statechart", "system", "sequence"]);
 const CHART_SCOPES: ReadonlySet<ChartScope> = new Set(["codebase", "subsystem", "module", "function", "fragment"]);
 const CHART_DIRECTIONS: ReadonlySet<ChartDirection> = new Set(["TB", "LR"]);
 const NODE_KINDS: ReadonlySet<NodeKind> = new Set([
@@ -391,10 +396,25 @@ export function parseChartNode(raw: unknown, projectRoot: string, field: string)
   };
 }
 
-export function parseChartEdge(raw: unknown, idx: number, field: string): ChartEdge {
+export function parseChartEdge(raw: unknown, idx: number, projectRoot: string, field: string): ChartEdge {
   if (!isRecord(raw)) throw new Error(`Invalid ${field}: expected object`);
   const from = asNonEmptyString(raw.from, `${field}.from`);
   const to = asNonEmptyString(raw.to, `${field}.to`);
+  const sourceRefs =
+    raw.sourceRefs === undefined
+      ? undefined
+      : Array.isArray(raw.sourceRefs)
+        ? raw.sourceRefs.map((r, i) => parseSourceRef(r, projectRoot, `${field}.sourceRefs[${i}]`))
+        : (() => {
+            throw new Error(`Invalid ${field}.sourceRefs: expected array`);
+          })();
+  let seq: number | undefined;
+  if (raw.seq !== undefined) {
+    if (typeof raw.seq !== "number" || !Number.isInteger(raw.seq) || raw.seq < 1) {
+      throw new Error(`Invalid ${field}.seq: expected positive integer`);
+    }
+    seq = raw.seq;
+  }
   return {
     id: asOptionalString(raw.id) ?? `e_${idx + 1}_${from}_${to}`,
     from,
@@ -405,6 +425,8 @@ export function parseChartEdge(raw: unknown, idx: number, field: string): ChartE
     tone: raw.tone === undefined ? "default" : asEnum(raw.tone, TONES, "default", `${field}.tone`),
     style: asEnum(raw.style, EDGE_STYLES, "solid", `${field}.style`),
     notes: asOptionalString(raw.notes),
+    seq,
+    sourceRefs,
   };
 }
 
@@ -434,7 +456,7 @@ export function parseChartDocument(raw: unknown, projectRoot: string, field = "c
 
   const edgesRaw = raw.edges === undefined ? [] : raw.edges;
   if (!Array.isArray(edgesRaw)) throw new Error(`Invalid ${field}.edges: expected array`);
-  const edges = edgesRaw.map((e, i) => parseChartEdge(e, i, `${field}.edges[${i}]`));
+  const edges = edgesRaw.map((e, i) => parseChartEdge(e, i, projectRoot, `${field}.edges[${i}]`));
 
   return {
     id,
@@ -820,77 +842,84 @@ export async function stampStoreHashes(
   let updated = 0;
   let missing = 0;
 
+  const stampRefs = async (refs: SourceRef[] | undefined): Promise<void> => {
+    if (!refs) return;
+    for (const ref of refs) {
+      const fileData = await readProjectFileLines(store.projectRoot, ref.file, fileCache);
+      if (!fileData) {
+        missing += 1;
+        continue;
+      }
+      store.fileHashes[ref.file] = {
+        sha256: fileData.sha256,
+        lineCount: fileData.lines.length,
+        checkedAt: now,
+      };
+
+      const span = ref.endLine - ref.startLine;
+      const currentSlice =
+        ref.endLine <= fileData.lines.length ? hashLineRange(fileData.lines, ref.startLine, ref.endLine) : "";
+
+      if (opts.autoRelocate && ref.sliceSha256 && currentSlice !== ref.sliceSha256) {
+        const matches: number[] = [];
+        for (let candidateStart = 1; candidateStart + span <= fileData.lines.length; candidateStart += 1) {
+          if (hashLineRange(fileData.lines, candidateStart, candidateStart + span) === ref.sliceSha256) {
+            matches.push(candidateStart);
+          }
+        }
+        if (matches.length === 1) {
+          ref.startLine = matches[0]!;
+          ref.endLine = matches[0]! + span;
+          relocated += 1;
+        } else if (matches.length > 1) {
+          // Tie-break by nearest line distance + context match
+          let bestStart = matches[0]!;
+          let bestScore = -1;
+          for (const m of matches) {
+            const ctx = computeContextHashes(fileData.lines, m, m + span);
+            let score = 0;
+            if (ref.contextBeforeSha256 && ctx.before === ref.contextBeforeSha256) score += 2;
+            if (ref.contextAfterSha256 && ctx.after === ref.contextAfterSha256) score += 2;
+            if (score > bestScore || (score === bestScore && Math.abs(m - ref.startLine) < Math.abs(bestStart - ref.startLine))) {
+              bestScore = score;
+              bestStart = m;
+            }
+          }
+          if (bestScore > 0) {
+            ref.startLine = bestStart;
+            ref.endLine = bestStart + span;
+            relocated += 1;
+          }
+        }
+      }
+
+      const clampedEnd = Math.min(ref.endLine, fileData.lines.length);
+      const clampedStart = Math.min(ref.startLine, Math.max(1, clampedEnd));
+      ref.startLine = clampedStart;
+      ref.endLine = clampedEnd;
+      ref.fileSha256 = fileData.sha256;
+      ref.sliceSha256 = hashLineRange(fileData.lines, ref.startLine, ref.endLine);
+      const ctx = computeContextHashes(fileData.lines, ref.startLine, ref.endLine);
+      ref.contextBeforeSha256 = ctx.before;
+      ref.contextAfterSha256 = ctx.after;
+      ref.verifiedAt = now;
+      updated += 1;
+    }
+  };
+
   for (const chart of Object.values(store.charts)) {
     if (opts.targetChartIds && !opts.targetChartIds.has(chart.id)) continue;
     for (const node of chart.nodes) {
-      if (!node.sourceRefs) continue;
-      for (const ref of node.sourceRefs) {
-        const fileData = await readProjectFileLines(store.projectRoot, ref.file, fileCache);
-        if (!fileData) {
-          missing += 1;
-          continue;
-        }
-        store.fileHashes[ref.file] = {
-          sha256: fileData.sha256,
-          lineCount: fileData.lines.length,
-          checkedAt: now,
-        };
-
-        const span = ref.endLine - ref.startLine;
-        const currentSlice =
-          ref.endLine <= fileData.lines.length ? hashLineRange(fileData.lines, ref.startLine, ref.endLine) : "";
-
-        if (opts.autoRelocate && ref.sliceSha256 && currentSlice !== ref.sliceSha256) {
-          const matches: number[] = [];
-          for (let candidateStart = 1; candidateStart + span <= fileData.lines.length; candidateStart += 1) {
-            if (hashLineRange(fileData.lines, candidateStart, candidateStart + span) === ref.sliceSha256) {
-              matches.push(candidateStart);
-            }
-          }
-          if (matches.length === 1) {
-            ref.startLine = matches[0]!;
-            ref.endLine = matches[0]! + span;
-            relocated += 1;
-          } else if (matches.length > 1) {
-            // Tie-break by nearest line distance + context match
-            let bestStart = matches[0]!;
-            let bestScore = -1;
-            for (const m of matches) {
-              const ctx = computeContextHashes(fileData.lines, m, m + span);
-              let score = 0;
-              if (ref.contextBeforeSha256 && ctx.before === ref.contextBeforeSha256) score += 2;
-              if (ref.contextAfterSha256 && ctx.after === ref.contextAfterSha256) score += 2;
-              if (score > bestScore || (score === bestScore && Math.abs(m - ref.startLine) < Math.abs(bestStart - ref.startLine))) {
-                bestScore = score;
-                bestStart = m;
-              }
-            }
-            if (bestScore > 0) {
-              ref.startLine = bestStart;
-              ref.endLine = bestStart + span;
-              relocated += 1;
-            }
-          }
-        }
-
-        const clampedEnd = Math.min(ref.endLine, fileData.lines.length);
-        const clampedStart = Math.min(ref.startLine, Math.max(1, clampedEnd));
-        ref.startLine = clampedStart;
-        ref.endLine = clampedEnd;
-        ref.fileSha256 = fileData.sha256;
-        ref.sliceSha256 = hashLineRange(fileData.lines, ref.startLine, ref.endLine);
-        const ctx = computeContextHashes(fileData.lines, ref.startLine, ref.endLine);
-        ref.contextBeforeSha256 = ctx.before;
-        ref.contextAfterSha256 = ctx.after;
-        ref.verifiedAt = now;
-        updated += 1;
-      }
+      await stampRefs(node.sourceRefs);
+    }
+    for (const edge of chart.edges) {
+      await stampRefs(edge.sourceRefs);
     }
   }
+
   store.updatedAt = now;
   return { relocated, updated, missing };
 }
-
 export async function inspectStoreStatus(store: StoreDocument): Promise<StatusReport> {
   const fileCache = new Map<string, { content: string; sha256: string; lines: string[] } | null>();
   const counts: Record<RefStatusKind, number> = {
@@ -906,125 +935,138 @@ export async function inspectStoreStatus(store: StoreDocument): Promise<StatusRe
   let totalNodes = 0;
   let totalRefs = 0;
 
-  for (const chart of Object.values(store.charts)) {
-    for (const node of chart.nodes) {
-      totalNodes += 1;
-      if (!node.sourceRefs || node.sourceRefs.length === 0) {
-        counts.unanchored += 1;
-        entries.push({
-          chartId: chart.id,
-          nodeId: node.id,
-          refIndex: -1,
-          file: "",
-          startLine: 0,
-          endLine: 0,
-          status: "unanchored",
-        });
-        continue;
-      }
+  const checkRefs = async (
+    chart: ChartDocument,
+    refs: SourceRef[] | undefined,
+    owner: { nodeId?: string; edgeId?: string; unanchored?: boolean },
+  ): Promise<void> => {
+    const { unanchored, ...ids } = owner;
+    if (!refs || refs.length === 0) {
+      if (!unanchored) return;
+      counts.unanchored += 1;
+      entries.push({
+        chartId: chart.id,
+        ...ids,
+        refIndex: -1,
+        file: "",
+        startLine: 0,
+        endLine: 0,
+        status: "unanchored",
+      });
+      return;
+    }
 
-      for (let i = 0; i < node.sourceRefs.length; i += 1) {
-        const ref = node.sourceRefs[i]!;
-        totalRefs += 1;
-        const fileData = await readProjectFileLines(store.projectRoot, ref.file, fileCache);
-        if (!fileData) {
-          counts.missing += 1;
-          staleChartSet.add(chart.id);
-          changedFileSet.add(ref.file);
-          entries.push({
-            chartId: chart.id,
-            nodeId: node.id,
-            refIndex: i,
-            file: ref.file,
-            startLine: ref.startLine,
-            endLine: ref.endLine,
-            status: "missing",
-            reason: "File deleted or unreadable",
-          });
-          continue;
-        }
-
-        if (ref.fileSha256 && fileData.sha256 !== ref.fileSha256) {
-          changedFileSet.add(ref.file);
-        }
-
-        if (!ref.sliceSha256) {
-          counts.modified += 1;
-          staleChartSet.add(chart.id);
-          entries.push({
-            chartId: chart.id,
-            nodeId: node.id,
-            refIndex: i,
-            file: ref.file,
-            startLine: ref.startLine,
-            endLine: ref.endLine,
-            status: "modified",
-            reason: "No stored sliceSha256; run rehash",
-          });
-          continue;
-        }
-
-        if (ref.endLine <= fileData.lines.length) {
-          const currentSlice = hashLineRange(fileData.lines, ref.startLine, ref.endLine);
-          if (currentSlice === ref.sliceSha256) {
-            counts.clean += 1;
-            entries.push({
-              chartId: chart.id,
-              nodeId: node.id,
-              refIndex: i,
-              file: ref.file,
-              startLine: ref.startLine,
-              endLine: ref.endLine,
-              status: "clean",
-            });
-            continue;
-          }
-        }
-
-        // Check if exact line slice shifted vertically elsewhere in the file
-        const span = ref.endLine - ref.startLine;
-        const shiftedStarts: number[] = [];
-        for (let s = 1; s + span <= fileData.lines.length; s += 1) {
-          if (hashLineRange(fileData.lines, s, s + span) === ref.sliceSha256) {
-            shiftedStarts.push(s);
-          }
-        }
-        if (shiftedStarts.length >= 1) {
-          const best = shiftedStarts.reduce((a, b) =>
-            Math.abs(b - ref.startLine) < Math.abs(a - ref.startLine) ? b : a,
-          );
-          counts.shifted += 1;
-          staleChartSet.add(chart.id);
-          changedFileSet.add(ref.file);
-          entries.push({
-            chartId: chart.id,
-            nodeId: node.id,
-            refIndex: i,
-            file: ref.file,
-            startLine: ref.startLine,
-            endLine: ref.endLine,
-            status: "shifted",
-            suggestedStartLine: best,
-            suggestedEndLine: best + span,
-            reason: `Identical code moved to lines ${best}..${best + span}`,
-          });
-          continue;
-        }
-
-        counts.modified += 1;
+    for (let i = 0; i < refs.length; i += 1) {
+      const ref = refs[i]!;
+      totalRefs += 1;
+      const fileData = await readProjectFileLines(store.projectRoot, ref.file, fileCache);
+      if (!fileData) {
+        counts.missing += 1;
         staleChartSet.add(chart.id);
         changedFileSet.add(ref.file);
         entries.push({
           chartId: chart.id,
-          nodeId: node.id,
+          ...ids,
+          refIndex: i,
+          file: ref.file,
+          startLine: ref.startLine,
+          endLine: ref.endLine,
+          status: "missing",
+          reason: "File deleted or unreadable",
+        });
+        continue;
+      }
+
+      if (ref.fileSha256 && fileData.sha256 !== ref.fileSha256) {
+        changedFileSet.add(ref.file);
+      }
+
+      if (!ref.sliceSha256) {
+        counts.modified += 1;
+        staleChartSet.add(chart.id);
+        entries.push({
+          chartId: chart.id,
+          ...ids,
           refIndex: i,
           file: ref.file,
           startLine: ref.startLine,
           endLine: ref.endLine,
           status: "modified",
-          reason: `Lines ${ref.startLine}..${ref.endLine} content changed`,
+          reason: "No stored sliceSha256; run rehash",
         });
+        continue;
       }
+
+      if (ref.endLine <= fileData.lines.length) {
+        const currentSlice = hashLineRange(fileData.lines, ref.startLine, ref.endLine);
+        if (currentSlice === ref.sliceSha256) {
+          counts.clean += 1;
+          entries.push({
+            chartId: chart.id,
+            ...ids,
+            refIndex: i,
+            file: ref.file,
+            startLine: ref.startLine,
+            endLine: ref.endLine,
+            status: "clean",
+          });
+          continue;
+        }
+      }
+
+      // Check if exact line slice shifted vertically elsewhere in the file
+      const span = ref.endLine - ref.startLine;
+      const shiftedStarts: number[] = [];
+      for (let s = 1; s + span <= fileData.lines.length; s += 1) {
+        if (hashLineRange(fileData.lines, s, s + span) === ref.sliceSha256) {
+          shiftedStarts.push(s);
+        }
+      }
+      if (shiftedStarts.length >= 1) {
+        const best = shiftedStarts.reduce((a, b) =>
+          Math.abs(b - ref.startLine) < Math.abs(a - ref.startLine) ? b : a,
+        );
+        counts.shifted += 1;
+        staleChartSet.add(chart.id);
+        changedFileSet.add(ref.file);
+        entries.push({
+          chartId: chart.id,
+          ...ids,
+          refIndex: i,
+          file: ref.file,
+          startLine: ref.startLine,
+          endLine: ref.endLine,
+          status: "shifted",
+          suggestedStartLine: best,
+          suggestedEndLine: best + span,
+          reason: `Identical code moved to lines ${best}..${best + span}`,
+        });
+        continue;
+      }
+
+      counts.modified += 1;
+      staleChartSet.add(chart.id);
+      changedFileSet.add(ref.file);
+      entries.push({
+        chartId: chart.id,
+        ...ids,
+        refIndex: i,
+        file: ref.file,
+        startLine: ref.startLine,
+        endLine: ref.endLine,
+        status: "modified",
+        reason: `Lines ${ref.startLine}..${ref.endLine} content changed`,
+      });
+    }
+  };
+
+  for (const chart of Object.values(store.charts)) {
+    for (const node of chart.nodes) {
+      totalNodes += 1;
+      await checkRefs(chart, node.sourceRefs, { nodeId: node.id, unanchored: true });
+    }
+    for (const edge of chart.edges) {
+      await checkRefs(chart, edge.sourceRefs, { edgeId: edge.id });
     }
   }
 
@@ -1443,6 +1485,17 @@ function scenarioSlug(text: string): string {
     .slice(0, 48);
 }
 
+export function orderedSequenceMessages(chart: ChartDocument): ChartEdge[] {
+  return chart.edges
+    .map((edge, index) => ({ edge, index }))
+    .sort((a, b) => {
+      const seqA = a.edge.seq ?? a.index + 1;
+      const seqB = b.edge.seq ?? b.index + 1;
+      return seqA - seqB || a.index - b.index;
+    })
+    .map(({ edge }) => edge);
+}
+
 export function generateScenarioForChart(
   chart: ChartDocument,
   opts: { id?: string; title?: string; speedMs?: number; maxSteps?: number } = {},
@@ -1467,7 +1520,22 @@ export function generateScenarioForChart(
   };
 
   // Follow document order so the tour matches the Step N / Decision N numbering on the cards.
-  for (const node of chart.nodes) {
+  if (chart.kind === "sequence") {
+    orderedSequenceMessages(chart).forEach((edge, messageIndex) => {
+      if (steps.length >= maxSteps) return;
+      const from = byId.get(edge.from);
+      const to = byId.get(edge.to);
+      pushStep({
+        edgeId: edge.id,
+        title: `${messageIndex + 1}. ${from?.label ?? edge.from} → ${to?.label ?? edge.to}${edge.label ? ": " + edge.label : ""}`,
+        note: edge.notes || edge.action,
+        event: edge.guard,
+        tone: edge.tone ?? "default",
+        stateVars: { message: messageIndex + 1, ...(edge.style === "dashed" ? { reply: true } : {}) },
+      });
+    });
+  }
+  for (const node of chart.kind === "sequence" ? [] : chart.nodes) {
     if (steps.length >= maxSteps) break;
     pushStep({
       nodeId: node.id,
@@ -1502,7 +1570,10 @@ export function generateScenarioForChart(
   return {
     id: opts.id ?? (scenarioSlug(`tour-${chart.id}`) || `tour-${chart.id}`),
     title,
-    description: `Auto-generated ${steps.length}-step walkthrough over ${chart.nodes.length} nodes / ${chart.edges.length} edges (decision branches included).`,
+    description:
+      chart.kind === "sequence"
+        ? `Auto-generated ${steps.length}-step walkthrough over ${chart.edges.length} messages between ${chart.nodes.length} participants (ordered by seq).`
+        : `Auto-generated ${steps.length}-step walkthrough over ${chart.nodes.length} nodes / ${chart.edges.length} edges (decision branches included).`,
     chartId: chart.id,
     speedMs: opts.speedMs ?? 1200,
     steps,
@@ -1541,6 +1612,23 @@ function tlaIdent(id: string): string {
 export function structuralChecks(chart: ChartDocument): { ok: boolean; issues: string[] } {
   const issues: string[] = [];
   const ids = new Set(chart.nodes.map((n) => n.id));
+  if (chart.kind === "sequence") {
+    if (chart.nodes.length === 0) issues.push("sequence chart has no participants (nodes)");
+    if (chart.edges.length === 0) issues.push("sequence chart has no messages (edges)");
+    const seenSeq = new Map<number, string>();
+    for (const [index, e] of chart.edges.entries()) {
+      if (!ids.has(e.from)) issues.push(`message ${e.id}: unknown sender ${e.from}`);
+      if (!ids.has(e.to)) issues.push(`message ${e.id}: unknown receiver ${e.to}`);
+      const seq = e.seq ?? index + 1;
+      const prior = seenSeq.get(seq);
+      if (prior !== undefined) issues.push(`messages ${prior} and ${e.id} share seq ${seq}`);
+      else seenSeq.set(seq, e.id);
+      if (e.style === "dashed" && !e.label && !e.action) {
+        issues.push(`message ${e.id}: reply has no label or action`);
+      }
+    }
+    return { ok: issues.length === 0, issues };
+  }
   for (const e of chart.edges) {
     if (!ids.has(e.from)) issues.push(`edge ${e.id}: unknown source ${e.from}`);
     if (!ids.has(e.to)) issues.push(`edge ${e.id}: unknown target ${e.to}`);
@@ -1734,6 +1822,26 @@ export async function runFormalVerification(
   const outDir = resolve(opts.outDir ?? ".state-art/verify");
   await mkdir(outDir, { recursive: true });
   const structural = structuralChecks(chart);
+  if (chart.kind === "sequence") {
+    return {
+      chartId: chart.id,
+      outDir,
+      structural,
+      tla: {
+        ran: false,
+        ok: false,
+        path: "",
+        cfgPath: "",
+        output: "skipped: sequence charts describe ordered interactions, not a state machine",
+      },
+      lean: {
+        ran: false,
+        ok: false,
+        path: "",
+        output: "skipped: sequence charts describe ordered interactions, not a state machine",
+      },
+    };
+  }
   const { module: tlaModule, cfg: tlaCfg, moduleName } = buildTlaSpec(chart);
   const tlaPath = join(outDir, `${moduleName}.tla`);
   const cfgPath = join(outDir, `${moduleName}.cfg`);
@@ -1845,7 +1953,7 @@ export function applyPatchToStore(store: StoreDocument, rawPatch: unknown): Char
   }
   if (Array.isArray(rawPatch.upsertEdges)) {
     for (let i = 0; i < rawPatch.upsertEdges.length; i += 1) {
-      const edge = parseChartEdge(rawPatch.upsertEdges[i], next.edges.length + i, `patch.upsertEdges[${i}]`);
+      const edge = parseChartEdge(rawPatch.upsertEdges[i], next.edges.length + i, store.projectRoot, `patch.upsertEdges[${i}]`);
       const idx = next.edges.findIndex((e) => e.id === edge.id);
       if (idx >= 0) next.edges[idx] = edge;
       else next.edges.push(edge);
@@ -2681,6 +2789,37 @@ export function renderViewerHtml(): string {
   .node-detail-line { fill: var(--ink); font-family: var(--mono); font-size: 9.8px; }
   .node-example { fill: var(--accent-deep); font-family: var(--mono); font-size: 9.2px; font-weight: 600; }
   .node-decision-card { stroke-width: 2; }
+
+  /* Sequence diagram */
+  .seq-lifeline { stroke: var(--border-strong); stroke-width: 1.2; stroke-dasharray: 4 5; }
+  .seq-head { fill: var(--surface); }
+  .seq-name { font-size: 12px; }
+  .seq-kind { font-size: 8.6px; }
+  .seq-activation { fill: var(--surface-3); stroke: var(--border-strong); stroke-width: 1; }
+  .seq-participant { cursor: pointer; }
+  .seq-participant:hover .seq-head { stroke: var(--accent); }
+  .seq-participant.selected .seq-head { stroke: var(--accent); stroke-width: 2.5; filter: drop-shadow(0 0 8px var(--accent-soft)); }
+  .seq-participant.play-active .seq-head { stroke: var(--accent) !important; stroke-width: 3; fill: var(--accent-soft) !important; }
+  .seq-msg { cursor: pointer; }
+  .seq-msg .seq-line { stroke: var(--border-strong); stroke-width: 1.6; fill: none; }
+  .seq-msg .seq-line.tone-accent { stroke: var(--accent); }
+  .seq-msg .seq-line.tone-good { stroke: var(--good); }
+  .seq-msg .seq-line.tone-warn { stroke: var(--warn); }
+  .seq-msg .seq-line.tone-bad { stroke: var(--bad); }
+  .seq-msg .seq-line.tone-intent { stroke: var(--intent); }
+  .seq-msg .seq-line.dashed, .seq-msg.seq-reply .seq-line { stroke-dasharray: 5 4; }
+  .seq-msg:hover .seq-line { stroke-width: 2.6; }
+  .seq-msg.selected .seq-line { stroke: var(--accent); stroke-width: 3; filter: drop-shadow(0 0 8px var(--accent-soft)); }
+  .seq-msg.play-active .seq-line { stroke: var(--accent) !important; stroke-width: 3.4 !important; }
+  .seq-msg.drift-modified .seq-line { stroke: var(--bad); stroke-dasharray: 5 3; }
+  .seq-msg.drift-shifted .seq-line { stroke: var(--warn); stroke-dasharray: 4 3; }
+  .seq-label-bg { fill: var(--surface); stroke: var(--border); stroke-width: 1; }
+  .seq-label-bg.reply { fill: var(--surface-2); }
+  .seq-msg.selected .seq-label-bg { fill: var(--surface-3); stroke: var(--accent); stroke-width: 1.6; }
+  .seq-msg.play-active .seq-label-bg { fill: var(--accent-soft) !important; stroke: var(--accent) !important; }
+  .seq-label { fill: var(--text); font-family: var(--mono); font-size: 9.8px; pointer-events: none; }
+  .seq-index { fill: var(--surface-2); stroke: var(--border-strong); stroke-width: 1; }
+  .seq-index-text { fill: var(--muted); font-family: var(--mono); font-size: 8.6px; pointer-events: none; }
   .empty-state {
     margin: auto;
     padding: 24px;
@@ -2828,8 +2967,192 @@ function getAncestors(chartId) {
   return chain;
 }
 
+function getDriftForEdge(chartId, edgeId) {
+  if (!STATE.status || !Array.isArray(STATE.status.entries)) return "clean";
+  const hits = STATE.status.entries.filter((e) => e.chartId === chartId && e.edgeId === edgeId);
+  if (hits.some((e) => e.status === "modified" || e.status === "missing")) return "modified";
+  if (hits.some((e) => e.status === "shifted")) return "shifted";
+  return "clean";
+}
+
+function sequenceMessages(chart) {
+  return (chart.edges || [])
+    .map((edge, index) => ({ edge: edge, index: index }))
+    .sort((a, b) => {
+      const seqA = typeof a.edge.seq === "number" ? a.edge.seq : a.index + 1;
+      const seqB = typeof b.edge.seq === "number" ? b.edge.seq : b.index + 1;
+      return seqA - seqB || a.index - b.index;
+    })
+    .map((entry) => entry.edge);
+}
+
+function computeSequenceLayout(chart, density) {
+  const isCompact = density === "compact";
+  const participants = chart.nodes || [];
+  const messages = sequenceMessages(chart);
+  const headerH = 52;
+  const top = 26;
+  const gap = 36;
+  const left = 56;
+  const rowH = isCompact ? 58 : 72;
+  const firstY = top + headerH + 56;
+  let cursor = left;
+  const pos = new Map();
+  for (const n of participants) {
+    const labelLen = String(n.label || "").length;
+    const w = Math.max(148, Math.min(260, labelLen * 7.6 + 52));
+    pos.set(n.id, { x: cursor, y: top, w: w, h: headerH, node: n, cx: cursor + w / 2 });
+    cursor += w + gap;
+  }
+  const width = Math.max(460, cursor - gap + left);
+  const lastY = firstY + Math.max(0, messages.length - 1) * rowH;
+  return {
+    pos: pos,
+    groupBoxes: [],
+    expandedSubLayouts: new Map(),
+    messages: messages,
+    firstY: firstY,
+    rowH: rowH,
+    bounds: { x: 0, y: 0, w: width, h: Math.max(320, lastY + 84) },
+  };
+}
+
+// Sequence diagrams: participants are nodes (document order = left-to-right lifelines),
+// messages are edges ordered by seq (falling back to authored order); dashed edges are replies.
+function buildSequenceBodySvg(pane, chart, density, isSubRender) {
+  const layout = computeChartLayout(chart, density, pane);
+  const pos = layout.pos;
+  const messages = layout.messages || [];
+  const bounds = layout.bounds;
+  const isCompact = density === "compact";
+  const activePlay = getActivePlayStep();
+  const bottom = bounds.h - 30;
+  let svg = "";
+
+  const spans = new Map();
+  const msgPos = new Map();
+  const touch = (id, y) => {
+    const p = pos.get(id);
+    if (!p) return;
+    const cur = spans.get(id) || { min: y, max: y, cx: p.cx };
+    cur.min = Math.min(cur.min, y);
+    cur.max = Math.max(cur.max, y);
+    cur.cx = p.cx;
+    spans.set(id, cur);
+  };
+  messages.forEach((e, i) => {
+    const y = layout.firstY + i * layout.rowH;
+    touch(e.from, y);
+    touch(e.to, y);
+  });
+
+  for (const n of chart.nodes || []) {
+    const box = pos.get(n.id);
+    if (!box) continue;
+    const drift = getDriftForNode(chart.id, n.id);
+    const isSel =
+      !isSubRender &&
+      ((STATE.selected && STATE.selected.chartId === chart.id && STATE.selected.nodeId === n.id) ||
+        pane.selectedNodeId === n.id);
+    const isPlayNode = Boolean(activePlay && activePlay.step.chartId === chart.id && activePlay.step.nodeId === n.id);
+    const span = spans.get(n.id);
+    const cls = [
+      "seq-participant",
+      "node-group",
+      "tone-" + (n.tone || "default"),
+      drift !== "clean" ? "drift-" + drift : "",
+      isSel ? "selected" : "",
+      isPlayNode ? "play-active" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    svg += '<g class="' + cls + '" data-pane-id="' + esc(pane.id) + '" data-chart-id="' + esc(chart.id) + '" data-node-id="' + esc(n.id) + '">';
+    svg += '<line class="seq-lifeline" x1="' + box.cx + '" y1="' + (box.y + box.h) + '" x2="' + box.cx + '" y2="' + bottom + '" />';
+    if (span) {
+      svg += '<rect class="seq-activation" x="' + (box.cx - 4) + '" y="' + (span.min - 10) + '" width="8" height="' + (span.max - span.min + 20) + '" rx="2" />';
+    }
+    svg += '<rect class="node-card seq-head" x="' + box.x + '" y="' + box.y + '" width="' + box.w + '" height="' + box.h + '" rx="7" />';
+    if (!isSubRender && n.childChartId && STATE.store?.charts?.[n.childChartId]) {
+      svg += '<g class="node-chip-wrap" style="cursor:pointer">';
+      svg += '<rect class="node-chip" x="' + (box.x + box.w - 58) + '" y="' + (box.y + box.h - 18) + '" width="50" height="14" rx="3" />';
+      svg += '<text class="node-chip-text" x="' + (box.x + box.w - 33) + '" y="' + (box.y + box.h - 8) + '" text-anchor="middle">DRILL &gt;</text>';
+      svg += '</g>';
+    }
+    svg += '<text class="node-title seq-name" x="' + box.cx + '" y="' + (box.y + 22) + '" text-anchor="middle">' + esc(truncate(n.label, isCompact ? 24 : 30)) + '</text>';
+    svg += '<text class="node-kind seq-kind" x="' + box.cx + '" y="' + (box.y + 38) + '" text-anchor="middle">' + esc(n.kind + (drift !== "clean" ? " · " + drift.toUpperCase() : "")) + '</text>';
+    svg += "</g>";
+  }
+
+  messages.forEach((e, i) => {
+    const a = pos.get(e.from);
+    const b = pos.get(e.to);
+    if (!a || !b) return;
+    const y = layout.firstY + i * layout.rowH;
+    const tone = e.tone || "default";
+    const isSel =
+      !isSubRender &&
+      ((STATE.selectedEdge && STATE.selectedEdge.chartId === chart.id && STATE.selectedEdge.edgeId === e.id) ||
+        pane.selectedEdgeId === e.id);
+    const isPlayEdge = Boolean(activePlay && activePlay.step.chartId === chart.id && activePlay.step.edgeId === e.id);
+    const drift = getDriftForEdge(chart.id, e.id);
+    const cls = [
+      "edge-group",
+      "seq-msg",
+      "tone-" + tone,
+      e.style === "dashed" ? "seq-reply" : "",
+      drift !== "clean" ? "drift-" + drift : "",
+      isSel ? "selected" : "",
+      isPlayEdge ? "play-active" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const marker = "url(#arr-" + esc(pane.id) + "-" + tone + ")";
+    const dashed = e.style === "dashed" ? " dashed" : "";
+    msgPos.set(e.id, { x: (a.cx + b.cx) / 2, y: y, w: 0, h: 0 });
+    let d = "";
+    let labelX = 0;
+    let labelY = y - 14;
+    let anchor = "middle";
+    if (e.from === e.to) {
+      d = "M " + a.cx + " " + (y - 6) + " C " + (a.cx + 72) + " " + (y - 6) + ", " + (a.cx + 72) + " " + (y + 28) + ", " + (a.cx + 2) + " " + (y + 24);
+      labelX = a.cx + 84;
+      labelY = y + 2;
+      anchor = "start";
+    } else {
+      const dir = b.cx > a.cx ? 1 : -1;
+      d = "M " + (a.cx + dir * 6) + " " + y + " L " + (b.cx - dir * 6) + " " + y;
+      labelX = (a.cx + b.cx) / 2;
+    }
+    const rawLabel = e.label || e.action || e.guard || "";
+    const txt = rawLabel ? truncate(rawLabel, isCompact ? 30 : 44) : "";
+    const subTxt = !isCompact && e.notes ? truncate(e.notes, 56) : "";
+    const lw = txt ? Math.max(44, txt.length * 6.4 + 14) : 0;
+    const sw = subTxt ? Math.max(40, subTxt.length * 5.2 + 12) : 0;
+    const boxW = Math.max(lw, sw);
+    const centerX = Math.min(bounds.w - boxW / 2 - 8, Math.max(boxW / 2 + 8, labelX));
+
+    svg += '<g class="' + cls + '" data-pane-id="' + esc(pane.id) + '" data-chart-id="' + esc(chart.id) + '" data-edge-id="' + esc(e.id) + '">';
+    svg += '<path class="edge-hit" d="' + d + '" />';
+    svg += '<path class="edge-path seq-line' + dashed + ' tone-' + esc(tone) + '" d="' + d + '" marker-end="' + marker + '" />';
+    svg += '<circle class="seq-index" cx="16" cy="' + y + '" r="9" />';
+    svg += '<text class="seq-index-text" x="16" y="' + (y + 3.4) + '" text-anchor="middle">' + (i + 1) + '</text>';
+    if (txt) {
+      const textX = anchor === "start" ? centerX - boxW / 2 + 3 : centerX;
+      svg += '<rect class="seq-label-bg' + (e.style === "dashed" ? " reply" : "") + '" x="' + (centerX - boxW / 2) + '" y="' + (labelY - 11) + '" width="' + boxW + '" height="' + (subTxt ? 30 : 18) + '" rx="4" />';
+      svg += '<text class="seq-label" x="' + textX + '" y="' + labelY + '" text-anchor="' + (anchor === "start" ? "start" : "middle") + '">' + esc(txt) + '</text>';
+      if (subTxt) {
+        svg += '<text class="edge-sub" x="' + (centerX - boxW / 2 + 6) + '" y="' + (labelY + 14) + '">' + esc(subTxt) + '</text>';
+      }
+    }
+    svg += "</g>";
+  });
+
+  return { bodySvg: svg, bounds: bounds, pos: pos, msgPos: msgPos };
+}
+
 // Deterministic layered Sugiyama-style layout (Compact = card overview; Detailed = full decision/Yes-No levels + contracts/invariants/effects)
 function computeChartLayout(chart, density, pane) {
+  if (chart && chart.kind === "sequence") return computeSequenceLayout(chart, density);
   const isCompact = density === "compact";
   const isLR = chart.direction === "LR";
   const allNodes = chart.nodes || [];
@@ -3101,6 +3424,7 @@ function getActivePlayStep() {
 }
 
 function buildChartBodySvg(pane, chart, density, isSubRender) {
+  if (chart.kind === "sequence") return buildSequenceBodySvg(pane, chart, density, isSubRender);
   const layout = computeChartLayout(chart, density, pane);
   const { pos, groupBoxes, expandedSubLayouts, bounds } = layout;
   const isCompact = density === "compact";
@@ -3436,7 +3760,7 @@ function renderChartSvg(pane, chart, density) {
   const rendered = buildChartBodySvg(pane, chart, density, false);
   svg += rendered.bodySvg;
   svg += '</g>';
-  return { svg, bounds: rendered.bounds, pos: rendered.pos };
+  return { svg, bounds: rendered.bounds, pos: rendered.pos, msgPos: rendered.msgPos };
 }
 function renderZoomBadge(paneId) {
   const badge = qs("#zoom-pct-" + paneId);
@@ -3587,6 +3911,7 @@ function bindStageInteractions(paneId, stageEl, bounds, rendered, forceFit) {
       const nodeObj = chart?.nodes?.find((n) => n.id === nodeId);
       const box = rendered?.pos?.get(nodeId) || (chart ? computeChartLayout(chart, density, paneObj).pos.get(nodeId) : null);
       if (chart && nodeObj && box) {
+        if (chart.kind === "sequence") return;
         ev.preventDefault();
         ev.stopPropagation();
         nodeDrag = {
@@ -3974,9 +4299,10 @@ function renderBoard() {
             if (play.step.nodeId) {
               focus = rendered.pos.get(play.step.nodeId) ?? null;
             } else if (play.step.edgeId) {
+              focus = rendered.msgPos?.get(play.step.edgeId) ?? null;
               const edge = (chart.edges || []).find((e) => e.id === play.step.edgeId);
-              const a = edge ? rendered.pos.get(edge.from) : null;
-              const b = edge ? rendered.pos.get(edge.to) : null;
+              const a = !focus && edge ? rendered.pos.get(edge.from) : null;
+              const b = !focus && edge ? rendered.pos.get(edge.to) : null;
               if (a && b) {
                 focus = {
                   x: (a.x + a.w / 2 + b.x + b.w / 2) / 2,
@@ -4064,7 +4390,7 @@ async function renderInspector() {
             .map(
               (e) =>
                 '<div class="card">' +
-                  '<div class="card-label">' + esc(e.status.toUpperCase() + " · " + e.chartId + " / " + e.nodeId) + '</div>' +
+                  '<div class="card-label">' + esc(e.status.toUpperCase() + " · " + e.chartId + " / " + (e.edgeId ? "msg " + e.edgeId : e.nodeId)) + '</div>' +
                   '<div style="font-family:var(--mono);font-size:11px">' + esc(e.file + ":" + e.startLine + "-" + e.endLine) + '</div>' +
                   (e.reason ? '<div style="color:var(--muted)">' + esc(e.reason) + '</div>' : '') +
                 '</div>'
@@ -4202,6 +4528,7 @@ async function renderInspector() {
         '<div class="card">' +
           '<div class="card-label">' + esc(eChart.title + " · edge / transition") + '</div>' +
           '<div style="font-size:15px;font-weight:700">' + esc(edge.label || edge.id) + '</div>' +
+          (edge.seq !== undefined ? '<div><span class="badge-mini">message #' + edge.seq + '</span></div>' : '') +
           '<div><span class="badge-mini">' + esc(edge.style || "solid") + ' · ' + esc(edge.tone || "default") + '</span></div>' +
         '</div>' +
         '<div class="card">' +
@@ -4212,7 +4539,7 @@ async function renderInspector() {
           (edge.action ? '<div><b>Action:</b> <code>' + esc(edge.action) + '</code></div>' : '') +
           (edge.notes ? '<div style="color:var(--muted)">' + esc(edge.notes) + '</div>' : '') +
         '</div>';
-      const refs = (fromNode?.sourceRefs?.length ? fromNode.sourceRefs : toNode?.sourceRefs) || [];
+      const refs = (edge.sourceRefs?.length ? edge.sourceRefs : fromNode?.sourceRefs?.length ? fromNode.sourceRefs : toNode?.sourceRefs) || [];
       if (refs.length > 0) {
         eHtml += '<div id="insp-source-card" style="color:var(--muted)">Loading lines...</div>';
       }
@@ -5143,6 +5470,7 @@ Usage:
 Commands:
   init       Initialize empty store JSON (--store .state-art/store.json --root .)
   upsert     Upsert ChartDocument(s) & auto-stamp SHA-256 hashes (--file / --json / stdin)
+             kind: flowchart | statechart | system | sequence (sequence: nodes = participants, edges = ordered messages)
   patch      Incrementally update specific nodes/edges/meta on one chart (--file / --json / stdin)
   delete     Delete a chart by ID (and unlink parent childChartId references)
   status     Verify all sourceRefs hashes against disk (clean / shifted / modified / missing)

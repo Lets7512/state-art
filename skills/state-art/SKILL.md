@@ -1,11 +1,11 @@
 ---
 name: state-art
-description: Build, navigate, hash-sync, and arrange hierarchical flowcharts and statecharts for any codebase or document (PDF, DOCX, XLSX, Markdown, text). Use when mapping execution flows, state machines, algorithms, specs, papers, runbooks, or incremental changes side by side in an interactive drill-down viewer.
+description: Build, navigate, hash-sync, and arrange hierarchical flowcharts, statecharts, and sequence diagrams for any codebase or document (PDF, DOCX, XLSX, Markdown, text). Use when mapping execution flows, state machines, request traces, algorithms, specs, papers, runbooks, or incremental changes side by side in an interactive drill-down viewer.
 ---
 
 # state-art
 
-Generate and maintain **hierarchical**, **SHA-256 hash-tracked** flowcharts and statecharts backed by a single JSON store (`.state-art/store.json`) for **any codebase or document** (`.ts`, `.py`, `.rs`, `.cpp`, `.java`, `.pdf`, `.docx`, `.xlsx`, `.md`, `.txt`), and open any subset or ordering of charts side by side in the live viewer.
+Generate and maintain **hierarchical**, **SHA-256 hash-tracked** flowcharts, statecharts, and sequence diagrams backed by a single JSON store (`.state-art/store.json`) for **any codebase or document** (`.ts`, `.py`, `.rs`, `.cpp`, `.java`, `.pdf`, `.docx`, `.xlsx`, `.md`, `.txt`), and open any subset or ordering of charts side by side in the live viewer.
 
 Invoke the engine script via `bun <skill-dir>/scripts/state-art.ts` (or `./scripts/state-art.ts` inside the `state-art` repo). Run `--help` for exact flags.
 
@@ -26,6 +26,9 @@ Work in this order. Do not rebuild charts whose source hashes are still fresh.
    - **Full codebase or document corpus**: start with a root `system` / `flowchart` chart (`rootChartId`) whose nodes represent subsystems, whitepapers, or sections.
    - **Subsystem / module / paper / manual**: create a child chart linked via `node.childChartId` (set `parentChartId` + `parentNodeId` on the child).
    - **Single function or decision procedure**: create a detailed `flowchart` or `statechart` with explicit `decision` nodes, `Yes` / `No` branched edges (`guard` + `action`), `step`, `state`, `io`, `error`, `loop`, `fork`, `join`, `subflow`, and exact `sourceRefs: [{ file, startLine, endLine }]` anchors (lines in code/Markdown/text, normalized `pdftotext` lines in PDFs, paragraph indices in DOCX, row indices in XLSX). Both project-relative paths and external absolute document paths (`.pdf`, `.docx`, `.xlsx`, `.md`, `.txt`, etc.) are supported.
+   - **Request trace / interaction**: create a `sequence` chart. `nodes` are participants authored left-to-right; `edges` are messages with `seq` (1-based order, authored order as fallback), `style: "dashed"` for replies, `from == to` for self messages, and `sourceRefs` on messages anchored by `edgeId`.
+
+   **Sequence authoring recipe:** one `node` per participant (`label` is the lifeline name; `kind` drives the icon text; `childChartId` adds a `DRILL >` chip); one `edge` per message, `from` sender → `to` receiver, numbered with `seq: 1, 2, 3, ...`; replies use `"style": "dashed"` and must carry a `label` or `action` (`tone` colors the arrow, `notes` shows as a second line in detailed density); anchor message lines with `sourceRefs` on the edge, which `status` tracks by `edgeId`.
 
 3. **Capture Compact Overview + Detailed Decision-Level Semantics**
    Every node and edge supports two distinct viewer densities:
@@ -85,7 +88,8 @@ Work in this order. Do not rebuild charts whose source hashes are still fresh.
    bun <skill-dir>/scripts/state-art.ts verify --store .state-art/store.json --root . --chart auth-flow
    bun <skill-dir>/scripts/state-art.ts verify --root . --all
    ```
-   - **Structural checks** (always): dangling edges, decisions missing an input (`>=1` incoming) or a `Yes`/`No` branch (`>=3` edges total), unreachable exits, non-terminal dead ends.
+   - **Structural checks** (always): dangling edges, decisions missing an input (`>=1` incoming) or a `Yes`/`No` branch (`>=3` edges total), unreachable exits, non-terminal dead ends. For `sequence` charts: unknown participants, empty chart, duplicate effective `seq`, and dashed replies with no label or action.
+   - **Sequence charts** are not state machines: TLA+/Lean are skipped (`ran: false`, output explains) while structural checks still run and `ok` depends on them.
    - **TLA+** (`.state-art/verify/<MODULE>.tla` + `.cfg`): locations = nodes, transitions = edges, `Spec == Init /\ [][Next]_loc /\ WF_loc(Next)`, invariants `TypeOK` and `Progress` (only exits/terminal errors may be stuck). TLC runs with `CHECK_DEADLOCK FALSE`; the jar is auto-discovered from `$TLA_JAR` or `~/.cache/state-art/tla2tools.jar`.
    - **Lean 4** (`.state-art/verify/<chart>.lean`, core Lean, no Mathlib): `inductive Node`, `inductive Step`, `succ : Node → List Node`, plus proofs that every decision node has ≥2 successors and both a Yes and a No edge exist, that every declared edge is derivable, and that exits are non-empty. Compiled with `lean`.
    - Exit code/JSON `ok` is false when any check fails; TLC/Lean output is reported verbatim (last lines) for triage. The viewer exposes the same run via **Inspector → Hashes → Formal Verify (TLA+/Lean)**, and `scenario generate` via **Generate Walkthrough**.

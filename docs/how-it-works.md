@@ -65,6 +65,12 @@ Every UI action maps to one of these calls, so an agent can drive the same viewe
 - **Detailed** shows all nodes, contracts, invariants, effects, and full edge pills.
 - `DRILL >` changes the pane's chart; `EXPAND` renders the child chart inside the node.
 
+## Sequence charts
+
+A chart with `kind: "sequence"` reads the same document differently: nodes are participants drawn left to right, and edges are messages drawn top to bottom in `seq` order (authored order is the fallback). The viewer renders participant header boxes, dashed lifelines, activation bars and numbered message arrows. Dashed messages are replies, `from == to` is a self message, `tone` colors the arrow, and in Detailed density a message's `notes` appears as a second label line.
+
+Message lines can carry their own `sourceRefs`, so they are hashed and reported by `edgeId` just like node anchors. Verification checks the sequence structurally (unknown participants, empty chart, duplicate `seq`, unlabeled replies); TLA+ and Lean are skipped because a sequence diagram is not a state machine. `scenario generate` emits one edge step per message.
+
 ## Playback
 
 A `ScenarioDocument` is an ordered list of steps. A step targets a `nodeId` or an `edgeId` in a chart, and can carry a title, note, event and `stateVars`.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 (2026-12-08)
+
+- **Sequence diagrams.** `kind: "sequence"` charts render participants on lifelines with numbered, `seq`-ordered message arrows, dashed replies, self messages, activation bars and tone colors, at both compact and detailed density.
+- **Anchored messages.** `ChartEdge.sourceRefs` hash-tracks individual message lines; `status`/`rehash` report message drift with `edgeId`, and message anchors are healed by the same auto-relocate pass as node anchors.
+- **Sequence verification and walkthroughs.** Structural checks cover unknown participants, empty charts, duplicate effective `seq` and unlabeled replies (TLA+/Lean are skipped for sequence charts); `scenario generate` emits one edge step per message and playback follows the active message.
+- **Bundled example.** `examples/sequence-checkout` walks a checkout request across Client, Order API, Database and Payments in eight ordered messages.
+
 ## 0.1.3 (2026-12-04)
 
 - **Generic examples everywhere:** the verification example in `references/schema.md` now uses the bundled `pricing-flow` chart, and the optional PDF test reads a document from `STATE_ART_SAMPLE_PDF` instead of a machine-specific path.

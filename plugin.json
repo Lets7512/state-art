@@ -1,7 +1,7 @@
 {
   "name": "state-art",
-  "version": "0.1.3",
-  "description": "Hierarchical, SHA-256 hash-tracked flowcharts and statecharts for any codebase or document, with an interactive multi-pane viewer, scenario walkthroughs, and TLA+/TLC and Lean 4 verification.",
+  "version": "0.2.0",
+  "description": "Hierarchical, SHA-256 hash-tracked flowcharts, statecharts and sequence diagrams for any codebase or document, with an interactive multi-pane viewer, scenario walkthroughs, and TLA+/TLC and Lean 4 verification.",
   "author": {
     "name": "Omar Ibrahim Sabek",
     "url": "https://github.com/Lets7512"
@@ -12,6 +12,7 @@
   "keywords": [
     "statechart",
     "flowchart",
+    "sequence-diagram",
     "architecture",
     "diagram",
     "codebase",

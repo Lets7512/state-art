@@ -161,7 +161,7 @@ Scenarios trace ordered execution paths across charts, nodes, and edges. When `a
 
 ### Allowed enums & conventions
 
-- `chart.kind`: `"flowchart" | "statechart" | "system"`
+- `chart.kind`: `"flowchart" | "statechart" | "system" | "sequence"`
 - `chart.scope`: `"codebase" | "subsystem" | "module" | "function" | "fragment"`
 - `chart.direction`: `"TB" | "LR"`
 - `node.kind`: `"entry" | "step" | "decision" | "state" | "subflow" | "io" | "store" | "loop" | "fork" | "join" | "error" | "exit"`
@@ -170,17 +170,55 @@ Scenarios trace ordered execution paths across charts, nodes, and edges. When `a
 - `node.example`: one-line concrete worked example rendered as an `ex:` chip on the card (e.g. `1.5M samples, 100 failures`).
 - `node.sourceRefs[].file`: project-relative path for any code/doc file OR absolute path for external document formats (`.pdf`, `.docx`, `.xlsx`, `.md`, `.markdown`, `.txt`, `.rst`, `.adoc`, `.html`, `.htm`, `.csv`).
 - `edge.style`: `"solid" | "dashed"`
+- `edge.seq`: `sequence` charts only; 1-based positive integer message order. Authored edge order is the fallback, and duplicate effective `seq` values fail verification.
+- `edge.sourceRefs`: optional message anchors (same `SourceRef` shape as nodes) so a message line is SHA-256 tracked; `status` reports them with `edgeId`.
 - `edge.label`: start with `"Yes..."` or `"No..."` on `decision` branches for automatic green/red branch pill styling.
 - `board.layout`: `"columns" | "rows" | "grid" | "focus"`
 - `density`: `"compact"` (overview card layout, hides `detail-only` nodes) | `"detailed"` (full decision/Yes-No levels, invariants, effects, guards & actions)
+
+### Sequence charts
+
+`kind: "sequence"` turns the same document into a sequence diagram: `nodes` are participants (authored left-to-right), `edges` are messages rendered top-to-bottom in `seq` order (dashed = reply, `from == to` = self message). Participants may carry `childChartId` (renders a `DRILL >` chip); message `notes` render as a second label line in `detailed` density.
+
+```json
+{
+  "id": "checkout-sequence",
+  "title": "Checkout Request Sequence",
+  "kind": "sequence",
+  "scope": "function",
+  "direction": "TB",
+  "groups": [],
+  "nodes": [
+    { "id": "client", "label": "Client", "kind": "entry", "tone": "accent" },
+    { "id": "api", "label": "Order API", "kind": "step", "tone": "intent" },
+    { "id": "db", "label": "Database", "kind": "store" }
+  ],
+  "edges": [
+    {
+      "id": "m1", "from": "client", "to": "api", "seq": 1, "label": "POST /checkout",
+      "sourceRefs": [{ "file": "checkout.ts", "startLine": 1, "endLine": 1 }]
+    },
+    {
+      "id": "m2", "from": "api", "to": "db", "seq": 2, "label": "findUser(userId)",
+      "sourceRefs": [{ "file": "checkout.ts", "startLine": 2, "endLine": 2 }]
+    },
+    {
+      "id": "m3", "from": "db", "to": "api", "seq": 3, "label": "user row", "style": "dashed",
+      "sourceRefs": [{ "file": "checkout.ts", "startLine": 2, "endLine": 2 }]
+    }
+  ],
+  "updatedAt": "2026-12-02T18:00:00.000Z"
+}
+```
 
 ## Scenario generation & playback semantics
 
 `scenario generate --chart <id>` (or `POST /api/scenario { "action": "generate", "chartId": ... }`) derives a walkthrough from the chart itself:
 
-- Walks nodes in document order (the authored flow), one step per node, so tours read `Step 1, Step 2, Decision 1, ...`.
+- `sequence` charts emit **one edge step per message** ordered by `seq` (authored order as fallback), each with `stateVars.message` and `reply: true` for dashed messages; no node steps are emitted.
+- Flowchart/statechart charts walk nodes in document order (the authored flow), one step per node, so tours read `Step 1, Step 2, Decision 1, ...`.
 - For `decision` nodes and any `Yes:`/`No:`-labelled edge, an extra **edge step** is emitted so both branches appear in the tour.
-- Step titles are numbered; `stateVars` carry `step`, `kind`, or `branch`.
+- Step titles are numbered; `stateVars` carry `step`, `kind`, `message`, `reply`, or `branch`.
 
 Playback guarantees:
 
@@ -206,9 +244,10 @@ Playback guarantees:
 }
 ```
 
-- `structural`: dangling edges; decisions needing ≥1 incoming edge plus `Yes` and `No` outgoing branches (≥3 edges total); unreachable exits; non-terminal dead ends.
+- `structural`: dangling edges; decisions needing ≥1 incoming edge plus `Yes` and `No` outgoing branches (≥3 edges total); unreachable exits; non-terminal dead ends. Sequence charts check unknown participants, an empty chart, duplicate effective `seq`, and dashed replies with no label or action instead.
 - `tla`: nodes → locations, edges → `Next` disjuncts; invariants `TypeOK` and `Progress` (only exits and terminal `error` nodes may be stuck).
 - `lean`: core Lean 4 `inductive Step`, `succ`, exit non-emptiness, per-decision totality, and one proof term per declared edge.
+- Sequence charts are not state machines: `tla` and `lean` are skipped with `ran: false` and an explanatory `output`; `ok` then depends on `structural` alone.
 - `ok` ignores tools that are not installed (`ran: false`) but fails on any structural issue or tool violation.
 ## `upsert` payload
 
@@ -264,9 +303,11 @@ Each `sourceRefs[]` item stores:
 - `sliceSha256`: SHA-256 of the exact line slice `[startLine..endLine]`
 - `contextBeforeSha256`, `contextAfterSha256`: SHA-256 of up to 3 lines before/after the slice
 
-`status` classifies every node & chart:
-- `unanchored`: node has no `sourceRefs`
+`status` classifies every node, message, and chart:
+- `unanchored`: node/participant has no `sourceRefs` (messages are not counted as unanchored)
 - `clean`: `fileSha256` unchanged OR `sliceSha256` still matches at `[startLine..endLine]`
 - `shifted`: `sliceSha256` moved elsewhere in the file (lines added/removed above); `rehash --auto-relocate` finds the unique new `[startLine..endLine]` automatically and heals the JSON without invoking an LLM pass
-- `modified`: lines inside `sliceSha256` changed (returns `file`, `oldRange`, `nodeId`, `chartId`)
+- `modified`: lines inside `sliceSha256` changed (returns `file`, `oldRange`, and the owning `nodeId` or `edgeId`, plus `chartId`)
 - `missing`: file no longer exists on disk
+
+Sequence message anchors live on `ChartEdge.sourceRefs` and appear in `status.entries` with an `edgeId` instead of a `nodeId`; they count into `totalRefs` and are healed by the same `rehash --auto-relocate` pass.

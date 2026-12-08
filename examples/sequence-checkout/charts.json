@@ -1,0 +1,104 @@
+{
+  "rootChartId": "checkout-sequence",
+  "charts": [
+    {
+      "id": "checkout-sequence",
+      "title": "Checkout Request Sequence",
+      "kind": "sequence",
+      "scope": "function",
+      "direction": "TB",
+      "summary": "A browser checkout call crosses the API, payments, and database in eight ordered messages.",
+      "compactSummary": "Client -> API -> DB/Payments -> Client",
+      "tags": ["sequence", "checkout"],
+      "nodes": [
+        { "id": "client", "label": "Client", "kind": "entry", "tone": "accent", "compactSummary": "Browser" },
+        { "id": "api", "label": "Order API", "kind": "step", "tone": "intent", "compactSummary": "placeOrder()" },
+        { "id": "db", "label": "Database", "kind": "store", "compactSummary": "users + orders" },
+        { "id": "payments", "label": "Payments", "kind": "io", "tone": "warn", "compactSummary": "charge card" }
+      ],
+      "edges": [
+        {
+          "id": "m1",
+          "from": "client",
+          "to": "api",
+          "seq": 1,
+          "label": "POST /checkout",
+          "action": "placeOrder(req)",
+          "tone": "accent",
+          "sourceRefs": [{ "file": "checkout.ts", "startLine": 1, "endLine": 1 }]
+        },
+        {
+          "id": "m2",
+          "from": "api",
+          "to": "db",
+          "seq": 2,
+          "label": "findUser(userId)",
+          "sourceRefs": [{ "file": "checkout.ts", "startLine": 2, "endLine": 2 }]
+        },
+        {
+          "id": "m3",
+          "from": "db",
+          "to": "api",
+          "seq": 3,
+          "label": "user row",
+          "style": "dashed",
+          "notes": "id, email, locale",
+          "sourceRefs": [{ "file": "checkout.ts", "startLine": 2, "endLine": 2 }]
+        },
+        {
+          "id": "m4",
+          "from": "api",
+          "to": "payments",
+          "seq": 4,
+          "label": "charge(amount, userId)",
+          "guard": "user != null",
+          "tone": "warn",
+          "sourceRefs": [{ "file": "checkout.ts", "startLine": 3, "endLine": 3 }]
+        },
+        {
+          "id": "m5",
+          "from": "payments",
+          "to": "api",
+          "seq": 5,
+          "label": "charge result",
+          "style": "dashed",
+          "notes": "ok ? chargeId : declined",
+          "sourceRefs": [{ "file": "checkout.ts", "startLine": 3, "endLine": 3 }]
+        },
+        {
+          "id": "m6",
+          "from": "api",
+          "to": "db",
+          "seq": 6,
+          "label": "insertOrder(userId, items, chargeId)",
+          "guard": "charge.ok",
+          "sourceRefs": [{ "file": "checkout.ts", "startLine": 5, "endLine": 5 }]
+        },
+        {
+          "id": "m7",
+          "from": "db",
+          "to": "api",
+          "seq": 7,
+          "label": "order row",
+          "style": "dashed",
+          "notes": "orderId",
+          "sourceRefs": [{ "file": "checkout.ts", "startLine": 5, "endLine": 5 }]
+        },
+        {
+          "id": "m8",
+          "from": "api",
+          "to": "client",
+          "seq": 8,
+          "label": "201 { orderId }",
+          "style": "dashed",
+          "tone": "good",
+          "sourceRefs": [{ "file": "checkout.ts", "startLine": 6, "endLine": 6 }]
+        }
+      ],
+      "notes": [
+        "Payments is contacted only after the user lookup succeeds.",
+        "Both success and decline leave the sequence on message m8."
+      ]
+    }
+  ]
+}

@@ -13,7 +13,7 @@ Run the engine with `bun skills/state-art/scripts/state-art.ts <command>`. Commo
 | `board` | Set pane order, layout, density and focus; optionally `--serve` |
 | `pane` | Live pane control: `list`, `current`, `open`, `split`, `focus`, `swap`, `resize`, `zoom`, `density`, `select`, `expand`, `close` |
 | `scenario` | `list`, `upsert`, `generate`, `load`, `play`, `pause`, `next`, `prev`, `step`, `reset` |
-| `verify` | Structural checks + TLA+/TLC + Lean 4 (`--chart <id>` or `--all`) |
+| `verify` | Structural checks + TLA+/TLC + Lean 4; sequence charts run structural checks only (`--chart <id>` or `--all`) |
 | `list` / `get` | Inspect charts or print one chart / the whole store |
 | `serve` | Start the HTTP + SSE viewer |
 
@@ -39,5 +39,7 @@ bun skills/state-art/scripts/state-art.ts verify \
 ```
 
 `upsert` accepts a single chart, `{ "charts": [...] }`, or `{ "charts": [...], "scenarios": [...], "board": {...}, "playback": {...} }`.
+
+`kind` is `flowchart`, `statechart`, `system` or `sequence`. For a `sequence` chart, nodes are participants and edges are messages ordered by `seq` (authored order as fallback); `"style": "dashed"` marks a reply, and `sourceRefs` on an edge anchors that message line.
 
 `patch` accepts `{ "chartId": "...", "setMeta": {...}, "upsertNodes": [...], "removeNodeIds": [...], "upsertEdges": [...], "removeEdgeIds": [...] }`, so an agent can rewrite only the nodes whose anchors drifted.

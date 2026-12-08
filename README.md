@@ -6,13 +6,13 @@
 
 **See what the code is actually doing.**
 
-An agent reads your codebase or document and draws hierarchical flowcharts and statecharts with exact source anchors. Step through a scenario, compare charts side by side, and check the model with TLA+ and Lean 4.
+An agent reads your codebase or document and draws hierarchical flowcharts, statecharts, and sequence diagrams with exact source anchors. Step through a scenario, compare charts side by side, and check the model with TLA+ and Lean 4.
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757?style=flat-square)](https://claude.com/claude-code)
 [![omp plugin](https://img.shields.io/badge/omp-plugin-f86b1d?style=flat-square)](https://github.com/Lets7512/state-art)
 [![Codex plugin](https://img.shields.io/badge/Codex-plugin-111?style=flat-square)](docs/install.md#codex)
 [![Tests](https://img.shields.io/github/actions/workflow/status/Lets7512/state-art/test.yml?branch=main&style=flat-square&label=tests)](https://github.com/Lets7512/state-art/actions/workflows/test.yml)
-[![Version](https://img.shields.io/badge/version-0.1.3-111?style=flat-square)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.2.0-111?style=flat-square)](CHANGELOG.md)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-111?style=flat-square)](LICENSE)
 [![Bun ≥1.1](https://img.shields.io/badge/bun-%E2%89%A51.1-111?style=flat-square)](https://bun.sh)
 [![Zero runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-0-111?style=flat-square)](#how-it-works)
@@ -35,6 +35,7 @@ state-art keeps the diagram and the code tied together:
 - **Flowcharts that stay honest.** Every node can anchor to exact lines. `status` reports `clean`, `shifted`, `modified` or `missing`, and `rehash --auto-relocate` repairs shifted ranges without an agent pass.
 - **Two densities, one chart.** **Compact** shows the topology an owner needs; **Detailed** shows decisions, guards, invariants, effects and every `Yes`/`No` branch.
 - **Walkthroughs you can replay.** Author a scenario, or generate one from the graph, and step through it while the viewer follows the active node or edge.
+- **Request traces too.** A `sequence` chart puts participants on lifelines and numbers every message in `seq` order, with dashed replies, self messages, and message anchors tracked by edge id.
 - **A model you can check.** Turn the same chart into a TLA+ spec for TLC and core Lean 4 proofs for decisions, edges and exits.
 - **Any input.** Code in a dozen languages, or a PDF, DOCX, XLSX, Markdown or text document, with line/paragraph anchors that survive edits.
 
@@ -206,6 +207,8 @@ bun skills/state-art/scripts/state-art.ts verify --store .state-art/store.json -
 - **Structural:** dangling edges; decisions need at least one input and both a `Yes` and a `No` branch (three edges total); exits must be reachable; non-exit nodes cannot be dead ends.
 - **TLA+:** nodes become locations, edges become `Next` disjuncts, `TypeOK` and `Progress` are checked by TLC. The jar is found via `$TLA_JAR` or `~/.cache/state-art/tla2tools.jar`.
 - **Lean 4:** core Lean only, no Mathlib: `inductive Node`, `inductive Step`, `succ`, exit non-emptiness, decision totality, and one proof term per declared edge.
+
+Sequence charts run the structural checks only: TLA+ and Lean are skipped because a sequence diagram is not a state machine.
 
 The Inspector runs the same three checks under **Hashes → Formal Verify**.
 

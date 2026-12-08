@@ -1,9 +1,9 @@
 {
   "name": "state-art",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Hierarchical, hash-tracked flowcharts and statecharts for any codebase or document, with an interactive multi-pane viewer and TLA+/Lean verification.",
+  "description": "Hierarchical, hash-tracked flowcharts, statecharts and sequence diagrams for any codebase or document, with an interactive multi-pane viewer and TLA+/Lean verification.",
   "bin": {
     "state-art": "./skills/state-art/scripts/state-art.ts"
   },
